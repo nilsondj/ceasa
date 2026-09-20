@@ -1,0 +1,57 @@
+spring:
+  application:
+    name: gan-cadastros
+
+  # Perfil padrão: H2 em memória, para rodar/testar sem depender do Oracle de produção.
+  # Ativar o perfil "oracle" (variável SPRING_PROFILES_ACTIVE=oracle) para conectar no
+  # banco real. Nunca colocar usuário/senha do Oracle neste arquivo — ver perfil "oracle"
+  # abaixo, que lê tudo de variável de ambiente (o gan.ini legado guardava a senha em
+  # texto puro; não repetir esse erro aqui).
+  datasource:
+    url: jdbc:h2:mem:gan_cadastros;DB_CLOSE_DELAY=-1;MODE=Oracle
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+
+  jpa:
+    hibernate:
+      ddl-auto: none
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: true
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+security:
+  jwt:
+    # Em produção: variável de ambiente GAN_JWT_SECRET (mínimo 256 bits). O valor abaixo
+    # só existe para o perfil de desenvolvimento local funcionar sem configuração extra.
+    secret: ${GAN_JWT_SECRET:dev-only-secret-nao-usar-em-producao-troque-isto-1234567890}
+    expiracao-minutos: 60
+
+gan:
+  cadastro:
+    # Ver docs-claude/business-rules/01c-endereco-cep-dne.md: extensão de 2026 (DMND0002095)
+    # que passou a criar cidade automaticamente via API dos Correios quando o CEP não é
+    # encontrado. Aqui isso fica DESLIGADO por padrão — é uma mudança de comportamento
+    # recente que precisa de confirmação do time de negócio antes de entrar no sistema novo
+    # (ver ressalva 🟡 no índice da Fase 2, módulo Cadastros).
+    criar-cidade-automaticamente-via-correios: false
+
+---
+spring:
+  config:
+    activate:
+      on-profile: oracle
+  datasource:
+    url: ${GAN_DB_URL}
+    username: ${GAN_DB_USER}
+    password: ${GAN_DB_PASSWORD}
+    driver-class-name: oracle.jdbc.OracleDriver
+  jpa:
+    database-platform: org.hibernate.dialect.OracleDialect
+  flyway:
+    locations: classpath:db/migration-oracle
