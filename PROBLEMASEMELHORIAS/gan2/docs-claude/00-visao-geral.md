@@ -141,11 +141,12 @@ recorrente, cada um registrando início/fim numa tabela de controle (provável `
 apêndice de inventário — não estava no top de uso e não foi priorizado no modelo de dados
 detalhado desta fase).
 
-## 8. Escopo desta Documentação (fase atual)
+## 8. Escopo desta Documentação (progresso por fase)
 
 Dado o tamanho do sistema (~1.436 arquivos-fonte, dezenas de módulos de negócio, centenas de
-tabelas Oracle referenciadas), esta primeira fase da documentação prioriza o **modelo de dados**:
+tabelas Oracle referenciadas), o trabalho foi dividido em fases:
 
+**Fase 1 — Modelo de Dados (completa, todos os 12 domínios):**
 - **194 tabelas** (work areas com uso ≥150 ocorrências no código, o núcleo operacional real do
   sistema) documentadas em detalhe em `docs-claude/data-model/*.md`, organizadas por domínio de
   negócio, totalizando ~13.000 linhas de documentação.
@@ -158,10 +159,32 @@ tabelas Oracle referenciadas), esta primeira fase da documentação prioriza o *
 - Os ~46 documentos de análise técnica pré-existentes (validados em produção) foram consolidados
   em `docs-claude/appendix/_consolidado_analises_legadas.md` e usados como fonte primária onde
   disponíveis.
-- Regras de negócio detalhadas, camada de aplicação (APIs/telas/jobs) e requisitos não-funcionais
-  ficam para fases seguintes (fora do escopo desta rodada).
 
-## 9. Índice do Modelo de Dados
+**Fase 2 — Regras de Negócio (5 de 12 domínios, ~15.300 linhas):** ver índice completo na
+seção 9.1 abaixo. Cobre os módulos operacionais mais centrais (Cadastros, Fiscal Saída, Estoque,
+Trocas/Devoluções, Vendas/PDV/Comissões). Ainda faltam: Catálogo de Produtos, Fiscal Entrada/EDI,
+Financeiro (receber e pagar), Preços/Frete/Parâmetros, Integrações Externas/RH, Lista de
+Casamento.
+
+**Fase 3 — Reescrita em Java (piloto, 1 módulo):** ver `gan-web-java/README.md`. Esqueleto Spring
+Boot do módulo Cadastros, com as regras de negócio da Fase 2 efetivamente implementadas e
+testadas (não só entidades vazias) — prova de conceito do pipeline documentação→código.
+
+- Camada de aplicação (APIs/telas/jobs completos, além do que já foi capturado como regra de
+  negócio) e requisitos não-funcionais (segurança operacional, infraestrutura, observabilidade)
+  ainda não têm uma fase dedicada.
+
+## 9. Índice das Regras de Negócio (Fase 2)
+
+| # | Módulo | Arquivo |
+|---|---|---|
+| 1 | Cadastros (Cliente/Fornecedor/Login/CEP/Integrações) | [business-rules/00-cadastros-indice.md](business-rules/00-cadastros-indice.md) |
+| 2 | Fiscal Saída (Emissão/Impostos/SEFAZ/NFS-e) | [business-rules/02-fiscal-saida-indice.md](business-rules/02-fiscal-saida-indice.md) |
+| 3 | Estoque e Movimentação | [business-rules/03-estoque-indice.md](business-rules/03-estoque-indice.md) |
+| 4 | Trocas e Devoluções | [business-rules/04-trocas-indice.md](business-rules/04-trocas-indice.md) |
+| 5 | Vendas, PDV e Comissões | [business-rules/05-vendas-pdv-indice.md](business-rules/05-vendas-pdv-indice.md) |
+
+## 10. Índice do Modelo de Dados
 
 | # | Domínio | Arquivo |
 |---|---|---|
@@ -178,7 +201,7 @@ tabelas Oracle referenciadas), esta primeira fase da documentação prioriza o *
 | 11 | Integrações Externas, RH e Diversos | [data-model/11-integracoes-externas-rh-diversos.md](data-model/11-integracoes-externas-rh-diversos.md) |
 | 12 | Lista de Casamento e Tabelas Residuais | [data-model/12-lista-casamento-e-residuais.md](data-model/12-lista-casamento-e-residuais.md) |
 
-## 10. Glossário Rápido
+## 11. Glossário Rápido
 
 | Termo | Significado |
 |---|---|
