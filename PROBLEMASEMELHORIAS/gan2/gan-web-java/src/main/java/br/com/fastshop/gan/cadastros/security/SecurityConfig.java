@@ -56,6 +56,12 @@ public class SecurityConfig {
                             .hasAnyRole("GERENTE", "SAC", "CORPORATIVO", "ADMIN")
                         .requestMatchers("/api/trocas/**")
                             .hasAnyRole("VENDEDOR", "SAC", "GERENTE", "LOGISTICA", "ADMIN")
+                        // Ciclo de vida de produto (fora de linha/substituído) e código de
+                        // barras são operações de cadastro central — restritas a quem cuida do
+                        // catálogo, não a qualquer vendedor. Ver
+                        // docs-claude/business-rules/06a-cadastro-produto-mat.md.
+                        .requestMatchers("/api/catalogo/**")
+                            .hasAnyRole("CATALOGO", "GERENTE", "ADMIN")
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();

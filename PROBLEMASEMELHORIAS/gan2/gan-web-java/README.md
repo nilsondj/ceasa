@@ -1,7 +1,8 @@
 # gan-cadastros
 
-Reescrita em **Java (Spring Boot)** de três módulos do sistema GAN (ERP legado em
-xHarbour/Harbour da Fast Shop S.A.): **Cadastros**, **Estoque** e **Trocas e Devoluções**.
+Reescrita em **Java (Spring Boot)** de quatro módulos do sistema GAN (ERP legado em
+xHarbour/Harbour da Fast Shop S.A.): **Cadastros**, **Estoque**, **Trocas e Devoluções** e
+**Catálogo de Produtos**.
 
 Pipeline seguido para cada módulo:
 
@@ -118,6 +119,61 @@ completa em `trocas.prg`):
 - A incerteza sobre a regra de "cortesia perdida após a 2ª troca" (`SUPDIGCORT`) não é resolvida
   aqui — a Fase 2 já confirmou que a função que a implementaria é código morto no legado
 
+## Módulo Catálogo de Produtos
+
+Quarto módulo do pipeline. Baseado em
+[`docs-claude/data-model/05-catalogo-produtos-cadastros-tecnicos.md`](../docs-claude/data-model/05-catalogo-produtos-cadastros-tecnicos.md)
+e [`docs-claude/business-rules/06-catalogo-indice.md`](../docs-claude/business-rules/06-catalogo-indice.md)
+(+ 06a/06c) — estende a entidade `Produto` já criada pelo módulo Estoque (mesma tabela `MAT`/
+`ECADMAT`, mesma chave `MFAB+MCOD`) em vez de duplicá-la, adicionando os campos de ciclo de
+vida comercial e custo de reposição.
+
+**Implementado:**
+- `Produto` — estendido com ciclo de vida (`foraDeLinha`/`dataForaDeLinha`, `substituido`,
+  `skuProdutoSubstituto`, `bloqueioPedidoAntecipado`) e custo de reposição
+  (`custoReposicaoPresente`/`Avp`, `custoComJuros`, `custoRetidoAtual`/`Anterior`)
+- `CodigoBarras` (ECADBAR) — vínculo produto↔EAN
+- `CadastroProdutoValidator` — equivalente a `MDM_valida_CadProd()`: desde ~2013/2014 o cadastro
+  de produto no legado é recebido via MQ do MDM (Master Data Management), não digitado em tela;
+  a própria Fase 2 recomenda basear o "Create/Update Product" do sistema novo nessa função, não
+  nas telas manuais — subconjunto representativo de ~15 das ~30 regras do legado (chave, EAN,
+  regras cruzadas de importação/IPI, caixa master)
+- `CodigoBarrasService` — dígito verificador EAN-13 (algoritmo corrigido), geração de EAN
+  interno Fast Shop, checagem de duplicidade **bidirecional** (EAN↔produto)
+- `CicloVidaProdutoService` — fora de linha (`CUST2_10`), reativação de substituído
+  (`alt_old.prg`), bloqueio automático de pedido antecipado via EDI de disponibilidade do
+  fornecedor (`ediimp.prg`)
+- `CustoReposicaoService` — variantes de custo "presente"/"AVP"/"com juros" e a rede de
+  segurança de custo retido quando o consolidado vem zerado/inválido
+- `CustoConjuntoService` — custo de kit/conjunto como soma ponderada dos componentes
+- API REST: ciclo de vida de produto, cadastro de código de barras, validação de payload de
+  cadastro
+
+**Correção deliberada em relação ao legado** (achado 🟡 da Fase 2 — bug de checksum de EAN): o
+legado tem duas funções de dígito verificador, `digean()` (com bug documentado no próprio
+código-fonte pelo autor: "a funcao DIGEAN esta errada!") e `digean2()` (corrigida) — mas o
+gerador de EAN interno (`gera_ean()`) continua usando a função com bug. Esta reescrita usa
+exclusivamente o algoritmo correto, tanto para validar quanto para gerar. A verificação também
+pegou um caso que a implementação ingênua do checksum deixaria passar: `"0000000000000"` bate
+matematicamente no algoritmo EAN-13 padrão, mas não é um código de barras real — o legado
+rejeita esse valor com uma exceção explícita (`vdean2()`), replicada aqui.
+
+**Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
+completa):
+- A variante de custo "bonificada" (`_BNF`, CDPB) — a Fase 2 já documenta que a regra de
+  elegibilidade a essa variante foi comentada no legado e substituída por verdadeiro
+  incondicional, forte candidato a bug não confirmado; não replicada até validação do time de
+  precificação
+- Múltiplos códigos de barras por produto (caixa master, até 8 por produto) — só o EAN principal
+  de consumo é modelado (relação 1:1)
+- A cascata completa de formação de preço de venda (`revetb.prg`) — comissões hardcoded por
+  tabela/linha com múltiplos comentários de dúvida dos próprios desenvolvedores originais
+  (`// culik nok cade o AE?`), campos com semântica não documentada (`bpreco2`/`bpreco3`); a
+  Fase 2 recomenda extrair essas regras para configuração explícita antes de portar, não portar
+  como está
+- ~15 das ~30 regras de `MDM_valida_CadProd()` (dimensões físicas, categorias de seguro/
+  garantia) — dependem de tabelas/limites não documentados com precisão suficiente na Fase 2
+
 ## Decisões de design que precisam de validação do time de negócio antes de produção
 
 1. **`StatusCadastro`** (`CreditoService`) — consolida os 4 mecanismos de bloqueio do legado
@@ -146,6 +202,16 @@ completa em `trocas.prg`):
 7. **Prazos fixos de elegibilidade** (`RegraElegibilidadeService`: 7/15/30/45 dias, CDC art. 49)
    — mantidos idênticos ao legado, mas sem as exceções por categoria de produto (celular, HP/
    Compaq) documentadas na Fase 2; confirmar se essas exceções ainda são necessárias.
+8. **Relação `M_OLD`/`MNEWCOD` (origem MDM) vs. `MFLIN`/`DTFLIN` (origem GAN)**
+   (`CicloVidaProdutoService`) — dois flags de ciclo de vida com dois "donos" de sistema
+   diferentes no legado. Confirmar se devem permanecer distintos no sistema novo ou ser
+   unificados.
+9. **Semântica de `EDIDISP->DSTATUS`** (`CicloVidaProdutoService#atualizarBloqueioPedidoAntecipado`)
+   — só se confirmou que o valor `2` liga o bloqueio; o significado dos demais códigos não foi
+   localizado na Fase 2. Confirmar o layout completo do EDI de disponibilidade do fornecedor.
+10. **Variante de custo "bonificada" (CDPB)** (`CustoReposicaoService`/`VarianteCusto`) — não
+    portada; a regra de elegibilidade original foi comentada no legado e substituída por
+    verdadeiro incondicional, candidato a bug. Decidir com o time de precificação se/como portar.
 
 ## Como rodar
 
@@ -155,18 +221,20 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todas as 148 classes principais** (Cadastros + Estoque + Trocas e Devoluções) compilam
-     sem erro — incluindo `JwtService`/`jjwt`, que numa sessão anterior não puderam ser
-     compiladas por falta do jar em cache local; desta vez o jar foi localizado e a compilação
-     ficou completa.
-   - **Os 86 testes unitários passam de verdade** (24 de Cadastros + 17 de Estoque + 45 de
-     Trocas e Devoluções) — não só compilam. Rodados via JUnit Platform Launcher (a mesma
-     abordagem usada nas sessões anteriores deste projeto, na ausência de `mvn`).
-   - Um bug real foi pego por essa verificação e corrigido antes do commit:
-     `Set.of(...).contains(null)` lança `NullPointerException` em Java moderno (diferente de um
-     `HashSet`), e `RegraElegibilidadeService` chamava isso diretamente com `motivoCodigo`/
-     `ocorrenciaCodigo`, que são `null` numa ficha recém-aberta — corrigido com um helper
-     `contem(Set, valor)` null-safe.
+   - **Todas as 171 classes principais** (Cadastros + Estoque + Trocas e Devoluções + Catálogo
+     de Produtos) compilam sem erro.
+   - **Os 124 testes unitários passam de verdade** (24 de Cadastros + 17 de Estoque + 45 de
+     Trocas e Devoluções + 38 de Catálogo de Produtos) — não só compilam. Rodados via JUnit
+     Platform Launcher (a mesma abordagem usada nas sessões anteriores deste projeto, na
+     ausência de `mvn`).
+   - Bugs reais pegos por essa verificação e corrigidos antes do commit:
+     - `Set.of(...).contains(null)` lança `NullPointerException` em Java moderno (diferente de
+       um `HashSet`) — `RegraElegibilidadeService` (Trocas) chamava isso diretamente com
+       `motivoCodigo`/`ocorrenciaCodigo`, que são `null` numa ficha recém-aberta; corrigido com
+       um helper `contem(Set, valor)` null-safe.
+     - `"0000000000000"` (treze zeros) bate matematicamente no checksum EAN-13 padrão — um
+       teste que replicava a exceção explícita do legado (`vdean2()`) pegou essa lacuna em
+       `CodigoBarrasService`; corrigido com uma checagem explícita do valor, igual ao legado.
 2. **Confirmação independente**: um `target/surefire-reports/` de uma execução real de `mvn test`
    (feita fora desta sessão, provavelmente pelo usuário num ambiente com Maven) foi encontrado no
    projeto, cobrindo os 24 testes originais de Cadastros — **0 falhas**, batendo exatamente com a
@@ -195,15 +263,17 @@ desenvolvimento/CI.)
 
 ## Próximos passos sugeridos
 
-1. Resolver as 7 decisões de design listadas acima com o time de negócio.
+1. Resolver as 10 decisões de design listadas acima com o time de negócio.
 2. Escrever testes de integração com `ApplicationContext`/`@DataJpaTest` — hoje só há testes
    unitários puros (rápidos, mas não cobrem Flyway/mapeamento JPA real).
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
    (`gan-web`?), já que o projeto cresceu além do módulo Cadastros — adiado para não causar
    churn desnecessário enquanto o projeto ainda está em fase de prova de conceito.
-4. Próximo módulo candidato: ver `docs-claude/business-rules/` (Vendas/PDV/Comissões, Catálogo
-   de Produtos, Financeiro, ou Fiscal Saída — este último de maior risco, recomendado por
-   último).
+4. Próximo módulo candidato: ver `docs-claude/business-rules/` (Vendas/PDV/Comissões,
+   Financeiro, ou Fiscal Saída — este último de maior risco, recomendado por último).
 5. Específico do módulo Trocas: implementar a emissão fiscal real da NF de devolução/entrada
    quando o módulo Fiscal Saída existir, e revisitar as exceções por categoria/marca
    deliberadamente deixadas de fora desta primeira versão.
+6. Específico do módulo Catálogo: decidir a formação de preço de venda (`revetb.prg`) — extrair
+   as comissões hardcoded por tabela/linha para configuração explícita, validando cada uma com
+   o time comercial antes de portar (a Fase 2 já documenta incerteza histórica em várias delas).

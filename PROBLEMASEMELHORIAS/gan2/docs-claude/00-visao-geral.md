@@ -165,9 +165,9 @@ na seção 9 abaixo. Cobre todos os domínios de dados mapeados na Fase 1: Cadas
 Estoque, Trocas/Devoluções, Vendas/PDV/Comissões, Catálogo de Produtos, Financeiro, Preços/Frete/
 Parâmetros, Fiscal Entrada/EDI, Integrações Externas/RH/Diversos, e Lista de Casamento.
 
-**Fase 3 — Reescrita em Java (3 módulos: Cadastros, Estoque, Trocas e Devoluções):** ver
-`gan-web-java/README.md`. Spring Boot com as regras de negócio da Fase 2 efetivamente
-implementadas e testadas (não só entidades vazias) — prova de conceito do pipeline
+**Fase 3 — Reescrita em Java (4 módulos: Cadastros, Estoque, Trocas e Devoluções, Catálogo de
+Produtos):** ver `gan-web-java/README.md`. Spring Boot com as regras de negócio da Fase 2
+efetivamente implementadas e testadas (não só entidades vazias) — prova de conceito do pipeline
 documentação→código, generalizando de um piloto único para múltiplos domínios de negócio.
 
 - Camada de aplicação (APIs/telas/jobs completos, além do que já foi capturado como regra de
