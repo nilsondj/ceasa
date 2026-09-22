@@ -160,10 +160,10 @@ tabelas Oracle referenciadas), o trabalho foi dividido em fases:
   em `docs-claude/appendix/_consolidado_analises_legadas.md` e usados como fonte primária onde
   disponíveis.
 
-**Fase 2 — Regras de Negócio (10 de 12 domínios, ~27.700 linhas):** ver índice completo na
-seção 9 abaixo. Cobre os módulos operacionais mais centrais (Cadastros, Fiscal Saída, Estoque,
-Trocas/Devoluções, Vendas/PDV/Comissões, Catálogo de Produtos, Financeiro, Preços/Frete/
-Parâmetros, Fiscal Entrada/EDI, Integrações Externas/RH/Diversos). Ainda falta: Lista de Casamento.
+**Fase 2 — Regras de Negócio (completa, 12 de 12 domínios, ~30.000 linhas):** ver índice completo
+na seção 9 abaixo. Cobre todos os domínios de dados mapeados na Fase 1: Cadastros, Fiscal Saída,
+Estoque, Trocas/Devoluções, Vendas/PDV/Comissões, Catálogo de Produtos, Financeiro, Preços/Frete/
+Parâmetros, Fiscal Entrada/EDI, Integrações Externas/RH/Diversos, e Lista de Casamento.
 
 **Fase 3 — Reescrita em Java (piloto, 1 módulo):** ver `gan-web-java/README.md`. Esqueleto Spring
 Boot do módulo Cadastros, com as regras de negócio da Fase 2 efetivamente implementadas e
@@ -187,6 +187,7 @@ testadas (não só entidades vazias) — prova de conceito do pipeline documenta
 | 8 | Preços, Frete e Parâmetros | [business-rules/08-precos-frete-parametros-indice.md](business-rules/08-precos-frete-parametros-indice.md) |
 | 9 | Fiscal Entrada e EDI de Compras | [business-rules/09-fiscal-entrada-edi-indice.md](business-rules/09-fiscal-entrada-edi-indice.md) |
 | 10 | Integrações Externas, RH e Diversos | [business-rules/10-integracoes-rh-diversos-indice.md](business-rules/10-integracoes-rh-diversos-indice.md) |
+| 11 | Lista de Casamento | [business-rules/11-lista-casamento-indice.md](business-rules/11-lista-casamento-indice.md) |
 
 ## 10. Índice do Modelo de Dados
 
