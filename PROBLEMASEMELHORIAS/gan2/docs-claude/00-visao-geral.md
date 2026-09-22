@@ -160,10 +160,10 @@ tabelas Oracle referenciadas), o trabalho foi dividido em fases:
   em `docs-claude/appendix/_consolidado_analises_legadas.md` e usados como fonte primária onde
   disponíveis.
 
-**Fase 2 — Regras de Negócio (7 de 12 domínios, ~20.800 linhas):** ver índice completo na
+**Fase 2 — Regras de Negócio (8 de 12 domínios, ~22.700 linhas):** ver índice completo na
 seção 9 abaixo. Cobre os módulos operacionais mais centrais (Cadastros, Fiscal Saída, Estoque,
-Trocas/Devoluções, Vendas/PDV/Comissões, Catálogo de Produtos, Financeiro). Ainda faltam: Fiscal
-Entrada/EDI, Preços/Frete/Parâmetros, Integrações Externas/RH, Lista de Casamento.
+Trocas/Devoluções, Vendas/PDV/Comissões, Catálogo de Produtos, Financeiro, Preços/Frete/
+Parâmetros). Ainda faltam: Fiscal Entrada/EDI, Integrações Externas/RH, Lista de Casamento.
 
 **Fase 3 — Reescrita em Java (piloto, 1 módulo):** ver `gan-web-java/README.md`. Esqueleto Spring
 Boot do módulo Cadastros, com as regras de negócio da Fase 2 efetivamente implementadas e
@@ -184,6 +184,7 @@ testadas (não só entidades vazias) — prova de conceito do pipeline documenta
 | 5 | Vendas, PDV e Comissões | [business-rules/05-vendas-pdv-indice.md](business-rules/05-vendas-pdv-indice.md) |
 | 6 | Catálogo de Produtos | [business-rules/06-catalogo-indice.md](business-rules/06-catalogo-indice.md) |
 | 7 | Financeiro | [business-rules/07-financeiro-indice.md](business-rules/07-financeiro-indice.md) |
+| 8 | Preços, Frete e Parâmetros | [business-rules/08-precos-frete-parametros-indice.md](business-rules/08-precos-frete-parametros-indice.md) |
 
 ## 10. Índice do Modelo de Dados
 
