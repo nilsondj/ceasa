@@ -40,6 +40,16 @@ gan:
     # recente que precisa de confirmação do time de negócio antes de entrar no sistema novo
     # (ver ressalva 🟡 no índice da Fase 2, módulo Cadastros).
     criar-cidade-automaticamente-via-correios: false
+  estoque:
+    # Ver docs-claude/business-rules/03a-movimentacao-fisica-estoque.md: o legado tinha um
+    # "VerificaEstoqueNegativo" cujo comportamento exato (bloqueio vs. só auditoria) não foi
+    # confirmado na Fase 2. Por padrão aqui BLOQUEIA (mais seguro) — mudar só após validar com
+    # o time de negócio qual era o comportamento real em produção.
+    permitir-saldo-negativo: false
+    reserva:
+      # Simplificação deliberada das ~10 regras de expiração por tipo/sessão/filial do legado
+      # (res_tecn.prg) — ver docs-claude/business-rules/03c-custo-medio-reserva-inventario.md.
+      horas-validade-padrao: 24
 
 ---
 spring:
