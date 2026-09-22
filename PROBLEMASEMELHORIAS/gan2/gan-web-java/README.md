@@ -1,7 +1,7 @@
 # gan-cadastros
 
-Reescrita em **Java (Spring Boot)** de dois módulos do sistema GAN (ERP legado em
-xHarbour/Harbour da Fast Shop S.A.): **Cadastros** e **Estoque**.
+Reescrita em **Java (Spring Boot)** de três módulos do sistema GAN (ERP legado em
+xHarbour/Harbour da Fast Shop S.A.): **Cadastros**, **Estoque** e **Trocas e Devoluções**.
 
 Pipeline seguido para cada módulo:
 
@@ -72,6 +72,52 @@ e [`docs-claude/business-rules/03-estoque-indice.md`](../docs-claude/business-ru
 - Localização física por "rua" de armazém (as ~20 colunas `ELOCI`...`ELOCX` do legado) — só saldo
   agregado nesta versão
 
+## Módulo Trocas e Devoluções
+
+Terceiro módulo do pipeline. Baseado em
+[`docs-claude/data-model/03-trocas-devolucoes-garantias.md`](../docs-claude/data-model/03-trocas-devolucoes-garantias.md)
+e [`docs-claude/business-rules/04-trocas-indice.md`](../docs-claude/business-rules/04-trocas-indice.md)
+(+ 04a-04d) — o domínio mais rico em regras de negócio "vivas" documentado até aqui: um único
+programa legado (`trocas.prg`, ~21.800 linhas) concentra praticamente toda a lógica de troca,
+devolução e cancelamento de venda.
+
+**Implementado:**
+- `Troca` (FTROCAS) — cabeçalho da ficha, com tipo/subtipo/status/avaliação física do produto
+- `TrocaItem` (FTROCAS_CP), `NumeroSerieTroca` (FTROCAS_D), `OrdemColeta` (FTROCAS_ORM),
+  `DevolucaoParcial` (FRSDV)
+- `RegraElegibilidadeService` — equivalente a `tr_regra_troca()`: prazos (7/15/30/45 dias),
+  regra do CDC art. 49 (arrependimento), Lista de Casamento, avaliação física residual
+  (lacre/embalagem/avaria/mau uso) com cobrança de taxa administrativa
+- `AprovacaoTrocaService` — alçada de aprovação **por papel/grupo** (ADMIN/SAC/GERENTE/
+  CORPORATIVO), substituindo as dezenas de listas de usuários hardcoded por nome do legado
+- `TaxaAdministrativaService` — cálculo do valor-piso de crédito (10%/30%/27,1%, configuráveis)
+- `OrdemColetaService` — geração e cancelamento de ORM (`gera_orm`/`cancela_orm.prg`)
+- `SaldoDevolucaoService` — controle de saldo já devolvido por NF/produto (`verif_s2()`)
+- API REST: abertura de ficha, itens, captura de número de série, avaliação, aprovação,
+  finalização, geração/cancelamento de ordem de coleta
+
+**Correções deliberadas em relação ao legado** (ver Javadoc de cada classe para a citação
+completa em `trocas.prg`):
+- Cancelamento de nota fiscal FBA sempre bloqueado (regra oficial recente, DMND0002177)
+- Cancelamento de ficha via ORM **não** cria mais uma ficha "órfã" automaticamente quando a
+  ficha original não é encontrada — o legado passou a fazer isso em 24/09/2025 como paliativo;
+  aqui a operação falha explicitamente
+- Justificativa de desconto abaixo do piso é **realmente obrigatória** — o legado, quando
+  faltava, preenchia sozinho um texto padrão ("O Aprovador nao informou porque baixou...")
+
+**Deliberadamente fora desta primeira versão** (ver Javadoc de `RegraElegibilidadeService` e
+`OrdemColetaService` para a lista completa):
+- Exceções por marca/categoria específica (celular com chip, HP/Compaq, TeleVendas Retira em
+  Loja, Click & Collect) e a regra de financiamento BNDES por condição de pagamento — o legado
+  tem dezenas de ramos hardcoded para esses casos, não replicados aqui
+- Emissão fiscal real da NF de devolução/entrada (`entradaPJ`/`prepara_nf`, ~3.860 linhas de
+  cálculo tributário item a item) e a NF "S2" simplificada — dependem do módulo Fiscal Saída,
+  ainda não implementado nesta reescrita
+- Vínculo de ORM com pedido "Troca por Crédito" (TP) usado como forma de pagamento em nova
+  venda — depende do módulo Vendas/PDV
+- A incerteza sobre a regra de "cortesia perdida após a 2ª troca" (`SUPDIGCORT`) não é resolvida
+  aqui — a Fase 2 já confirmou que a função que a implementaria é código morto no legado
+
 ## Decisões de design que precisam de validação do time de negócio antes de produção
 
 1. **`StatusCadastro`** (`CreditoService`) — consolida os 4 mecanismos de bloqueio do legado
@@ -89,6 +135,17 @@ e [`docs-claude/business-rules/03-estoque-indice.md`](../docs-claude/business-ru
    `VerificaEstoqueNegativo` cujo comportamento exato (bloqueio vs. só auditoria) não foi
    confirmado na Fase 2. Aqui bloqueia por padrão (`gan.estoque.permitir-saldo-negativo=false`)
    — mudar só após confirmar o comportamento real de produção.
+5. **Percentuais de taxa administrativa/tributos** (`TaxaAdministrativaService`) — 10%/30%/27,1%
+   hardcoded em `trocas.prg`, tornados configuráveis (`gan.trocas.taxa-administrativa.*`), mas
+   ainda usando os mesmos valores do legado — confirmar vigência atual com a área fiscal/
+   financeira antes de produção.
+6. **Alçada de aprovação simplificada** (`AprovacaoTrocaService`) — o legado tem exceções por
+   nome de usuário, por tabela de venda e por motivo específico (ex.: gerente da "tabela
+   vendedora" para motivos de erro do lojista) que esta reescrita não replica, usando só papel/
+   grupo + janela de dias. Validar com o time de operações se essa simplificação é suficiente.
+7. **Prazos fixos de elegibilidade** (`RegraElegibilidadeService`: 7/15/30/45 dias, CDC art. 49)
+   — mantidos idênticos ao legado, mas sem as exceções por categoria de produto (celular, HP/
+   Compaq) documentadas na Fase 2; confirmar se essas exceções ainda são necessárias.
 
 ## Como rodar
 
@@ -98,12 +155,18 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **106 das 110 classes principais** (Cadastros + Estoque) compilam sem erro. As 4 restantes
-     (`JwtService` e as 3 que dependem dela) usam a biblioteca `jjwt`, que não estava em cache
-     local — revisadas manualmente contra a API documentada da versão 0.12.x, não compiladas
-     nesta sessão.
-   - **Os 41 testes unitários passam de verdade** (24 de Cadastros + 17 de Estoque) — não só
-     compilam.
+   - **Todas as 148 classes principais** (Cadastros + Estoque + Trocas e Devoluções) compilam
+     sem erro — incluindo `JwtService`/`jjwt`, que numa sessão anterior não puderam ser
+     compiladas por falta do jar em cache local; desta vez o jar foi localizado e a compilação
+     ficou completa.
+   - **Os 86 testes unitários passam de verdade** (24 de Cadastros + 17 de Estoque + 45 de
+     Trocas e Devoluções) — não só compilam. Rodados via JUnit Platform Launcher (a mesma
+     abordagem usada nas sessões anteriores deste projeto, na ausência de `mvn`).
+   - Um bug real foi pego por essa verificação e corrigido antes do commit:
+     `Set.of(...).contains(null)` lança `NullPointerException` em Java moderno (diferente de um
+     `HashSet`), e `RegraElegibilidadeService` chamava isso diretamente com `motivoCodigo`/
+     `ocorrenciaCodigo`, que são `null` numa ficha recém-aberta — corrigido com um helper
+     `contem(Set, valor)` null-safe.
 2. **Confirmação independente**: um `target/surefire-reports/` de uma execução real de `mvn test`
    (feita fora desta sessão, provavelmente pelo usuário num ambiente com Maven) foi encontrado no
    projeto, cobrindo os 24 testes originais de Cadastros — **0 falhas**, batendo exatamente com a
@@ -132,11 +195,15 @@ desenvolvimento/CI.)
 
 ## Próximos passos sugeridos
 
-1. Resolver as 4 decisões de design listadas acima com o time de negócio.
+1. Resolver as 7 decisões de design listadas acima com o time de negócio.
 2. Escrever testes de integração com `ApplicationContext`/`@DataJpaTest` — hoje só há testes
    unitários puros (rápidos, mas não cobrem Flyway/mapeamento JPA real).
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
    (`gan-web`?), já que o projeto cresceu além do módulo Cadastros — adiado para não causar
    churn desnecessário enquanto o projeto ainda está em fase de prova de conceito.
-4. Próximo módulo candidato: ver `docs-claude/business-rules/` (Trocas/Devoluções, Vendas/PDV/
-   Comissões, ou Fiscal Saída — este último de maior risco, recomendado por último).
+4. Próximo módulo candidato: ver `docs-claude/business-rules/` (Vendas/PDV/Comissões, Catálogo
+   de Produtos, Financeiro, ou Fiscal Saída — este último de maior risco, recomendado por
+   último).
+5. Específico do módulo Trocas: implementar a emissão fiscal real da NF de devolução/entrada
+   quando o módulo Fiscal Saída existir, e revisitar as exceções por categoria/marca
+   deliberadamente deixadas de fora desta primeira versão.

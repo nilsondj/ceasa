@@ -48,6 +48,14 @@ public class SecurityConfig {
                             .hasAnyRole("LOGISTICA", "GERENTE", "ADMIN")
                         .requestMatchers("/api/estoque/**", "/api/produtos/**")
                             .hasAnyRole("VENDEDOR", "LOGISTICA", "GERENTE", "ADMIN")
+                        // Aprovação de ficha e cancelamento de ORM são mais sensíveis que abrir
+                        // ficha/adicionar item — exigem papel de alçada. Ver
+                        // docs-claude/business-rules/04a-nucleo-fluxo-trocas.md ("Regras de
+                        // aprovação / alçada") e AprovacaoTrocaService.
+                        .requestMatchers(HttpMethod.POST, "/api/trocas/*/aprovacao")
+                            .hasAnyRole("GERENTE", "SAC", "CORPORATIVO", "ADMIN")
+                        .requestMatchers("/api/trocas/**")
+                            .hasAnyRole("VENDEDOR", "SAC", "GERENTE", "LOGISTICA", "ADMIN")
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();

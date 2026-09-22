@@ -50,6 +50,19 @@ gan:
       # Simplificação deliberada das ~10 regras de expiração por tipo/sessão/filial do legado
       # (res_tecn.prg) — ver docs-claude/business-rules/03c-custo-medio-reserva-inventario.md.
       horas-validade-padrao: 24
+  trocas:
+    # Ver docs-claude/business-rules/04a-nucleo-fluxo-trocas.md, "Cobrança de taxa
+    # administrativa / valor de crédito (RCT_VR)" — percentuais hardcoded no legado
+    # (trocas.prg:4907-4922), tornados configuráveis aqui. Ponto de validação humana 🔴 da
+    # Fase 2: confirmar vigência atual com a área fiscal/financeira antes de mudar o padrão.
+    taxa-administrativa:
+      percentual-sem-embalagem: 10
+      percentual-aberto: 30
+      percentual-tributos-lacrado-45-dias: 27.1
+    aprovacao:
+      # Mesma janela de 30 dias do legado (trocas.prg:4757-4766) para o grupo GERENTE aprovar
+      # uma ficha — ver AprovacaoTrocaService.
+      janela-dias-gerente: 30
 
 ---
 spring:
