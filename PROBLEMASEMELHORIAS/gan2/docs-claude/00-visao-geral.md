@@ -160,9 +160,9 @@ tabelas Oracle referenciadas), o trabalho foi dividido em fases:
   em `docs-claude/appendix/_consolidado_analises_legadas.md` e usados como fonte primária onde
   disponíveis.
 
-**Fase 2 — Regras de Negócio (5 de 12 domínios, ~15.300 linhas):** ver índice completo na
-seção 9.1 abaixo. Cobre os módulos operacionais mais centrais (Cadastros, Fiscal Saída, Estoque,
-Trocas/Devoluções, Vendas/PDV/Comissões). Ainda faltam: Catálogo de Produtos, Fiscal Entrada/EDI,
+**Fase 2 — Regras de Negócio (6 de 12 domínios, ~18.300 linhas):** ver índice completo na
+seção 9 abaixo. Cobre os módulos operacionais mais centrais (Cadastros, Fiscal Saída, Estoque,
+Trocas/Devoluções, Vendas/PDV/Comissões, Catálogo de Produtos). Ainda faltam: Fiscal Entrada/EDI,
 Financeiro (receber e pagar), Preços/Frete/Parâmetros, Integrações Externas/RH, Lista de
 Casamento.
 
@@ -183,6 +183,7 @@ testadas (não só entidades vazias) — prova de conceito do pipeline documenta
 | 3 | Estoque e Movimentação | [business-rules/03-estoque-indice.md](business-rules/03-estoque-indice.md) |
 | 4 | Trocas e Devoluções | [business-rules/04-trocas-indice.md](business-rules/04-trocas-indice.md) |
 | 5 | Vendas, PDV e Comissões | [business-rules/05-vendas-pdv-indice.md](business-rules/05-vendas-pdv-indice.md) |
+| 6 | Catálogo de Produtos | [business-rules/06-catalogo-indice.md](business-rules/06-catalogo-indice.md) |
 
 ## 10. Índice do Modelo de Dados
 
