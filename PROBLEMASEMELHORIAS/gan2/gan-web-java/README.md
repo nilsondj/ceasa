@@ -356,9 +356,10 @@ Oitavo módulo do pipeline. Baseado em
 (+ 10a, 10b) — a Fase 2 descreve este como "o domínio mais heterogêneo": um agrupamento de
 sub-temas pequenos e independentes (Assistência Técnica/RMA, Controle de ICMS-ST/NFS-e/PIS-COFINS/
 Consignação, CRM/Normativos, RH). Esta versão cobre o núcleo da Assistência Técnica (10a — máquina
-de estados da ficha técnica) e a cascata de PIS/COFINS na entrada (10b, sub-tema `PISCOENT`).
-Devolução ao fornecedor, a ficha física WMS, `STCONTROLE`/`NFEIMPORTA`/`ETERCMOV` (demais partes de
-10b) e os sub-temas 10c/10d ficam fora, ver abaixo.
+de estados da ficha técnica) e duas das quatro partes de 10b: a cascata de PIS/COFINS na entrada
+(`PISCOENT`) e o controle de recolhimento de ICMS-ST (`STCONTROLE`). Devolução ao fornecedor, a
+ficha física WMS, `NFEIMPORTA`/`ETERCMOV` (as duas partes restantes de 10b) e os sub-temas
+10c/10d ficam fora, ver abaixo.
 
 **Implementado:**
 - `FichaTecnica` (EATEC/EATEC_R, unificadas numa única tabela com flag `arquivada`) e `LogFicha`
@@ -380,6 +381,12 @@ Devolução ao fornecedor, a ficha física WMS, `STCONTROLE`/`NFEIMPORTA`/`ETERC
   PIS/COFINS na entrada, equivalente a `RetCST_PIS_COFINS_Entradas()`, incluindo a reclassificação
   pós-cascata para devolução em filiais Bloco K
 - API REST: determinação de PIS/COFINS, cadastro de regra `PISCOENT`
+- `ControleIcmsStService` — ciclo de vida do controle de recolhimento de ICMS-ST a partir da
+  confirmação de pagamento (criação só quando marcado como pago, travamento contra reescrita após
+  contabilização, geração de GARE, contabilização), equivalente ao fluxo de confirmação de
+  `relst.prg`
+- API REST: confirmação de recolhimento, importação em lote como pago, geração de GARE,
+  contabilização de ICMS-ST
 
 **Correção deliberada em relação ao legado (achado 🟡 da Fase 2, §7.2)**: o legado tem cinco
 caminhos de código independentes que arquivam uma ficha, e um deles (saída física da rua D via
@@ -396,11 +403,12 @@ completa):
   rua D
 - Os caminhos de criação automática de ficha via checklist de troca (`ass_tec()`) que dependem do
   módulo Trocas — herança de doação, cálculo de custo líquido de troca
-- Dentro de 10b: `STCONTROLE` (controle de recolhimento de ICMS-ST — ciclo manual via relatório,
-  sem estado "pendente" explícito), `NFEIMPORTA` (importação de retorno de RPS/NFS-e por
-  prefeitura, com cancelamento automático de nota disparado pelo próprio arquivo) e `ETERCMOV`
-  (estoque de terceiros/consignação — job batch de reconciliação com um bug suspeito de cálculo em
-  ambiente Oracle, achado 🔴 não confirmado)
+- Dentro de 10b: `NFEIMPORTA` (importação de retorno de RPS/NFS-e por prefeitura, com
+  cancelamento automático de nota disparado pelo próprio arquivo) e `ETERCMOV` (estoque de
+  terceiros/consignação — job batch de reconciliação com um bug suspeito de cálculo em ambiente
+  Oracle, achado 🔴 não confirmado). O levantamento de pendências de ST (varredura de
+  `ERENT`/`ERECOMP`) também não é portado — `ControleIcmsStService` cobre só o ciclo de vida a
+  partir da confirmação de pagamento.
 - Sub-temas 10c (CRM/Correios/Normativos) e 10d (RH — ponto eletrônico/pontos de vendedor)
 - Rotinas administrativas sem trilha de auditoria (`edita_serie_ficha()`, `deleta_ficha_aprov()`,
   inserção manual livre em `EATEC_LOG`) — a Fase 2 marcou como achado de compliance, não como
@@ -508,6 +516,14 @@ completa):
     PROD+TIPOMOV, no nível de 2 exatos), embora a Fase 2 confirme que isso não afeta o resultado
     hoje (cada combinação é uma busca por chave exata distinta). Documentar com o time fiscal caso
     a tabela um dia venha a ter entradas ambíguas.
+28. **`STCONTROLE` sem estado "pendente" explícito** (`ControleIcmsSt`) — a ausência de registro é
+    o único sinal de pendência, idêntico ao legado. Confirmar com o time fiscal se o sistema novo
+    deve continuar assim ou ganhar um estado explícito de "aguardando pagamento" (ponto de
+    validação humana #1 da Fase 2 para este sub-tema).
+29. **`importarComoPago` sem validação de valor/guia** (`ControleIcmsStService`) — replica
+    fielmente o risco documentado de `importa_dados()`: qualquer arquivo/chamada marca o item
+    como pago sem conferência de valor. Decidir antes de produção se o sistema novo exige
+    casamento de valor ou conferência por amostragem.
 
 ## Como rodar
 
@@ -517,12 +533,12 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 234 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 240 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos) compilam sem erro.
-   - **Os 281 testes unitários passam de verdade** (24 de Cadastros + 17 de Estoque + 45 de
+   - **Os 292 testes unitários passam de verdade** (24 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
-     Financeiro + 43 de Preços/Frete/Parâmetros + 38 de Integrações Externas/RH/Diversos) — não só
+     Financeiro + 43 de Preços/Frete/Parâmetros + 49 de Integrações Externas/RH/Diversos) — não só
      compilam. Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões
      anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
@@ -561,15 +577,15 @@ desenvolvimento/CI.)
 
 ## Próximos passos sugeridos
 
-1. Resolver as 27 decisões de design listadas acima com o time de negócio.
+1. Resolver as 29 decisões de design listadas acima com o time de negócio.
 2. Escrever testes de integração com `ApplicationContext`/`@DataJpaTest` — hoje só há testes
    unitários puros (rápidos, mas não cobrem Flyway/mapeamento JPA real).
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
    (`gan-web`?), já que o projeto cresceu além do módulo Cadastros — adiado para não causar
    churn desnecessário enquanto o projeto ainda está em fase de prova de conceito.
 4. Próximo módulo candidato: ver `docs-claude/business-rules/` (Fiscal Saída — maior risco,
-   recomendado por último — ou os sub-temas restantes: `STCONTROLE`/`NFEIMPORTA`/`ETERCMOV`
-   (resto de 10b), CRM/RH (10c-10d), ou Preços/Frete/Parâmetros 08b/08c).
+   recomendado por último — ou os sub-temas restantes: `NFEIMPORTA`/`ETERCMOV` (resto de 10b),
+   CRM/RH (10c-10d), ou Preços/Frete/Parâmetros 08b/08c).
 5. Específico do módulo Trocas: implementar a emissão fiscal real da NF de devolução/entrada
    quando o módulo Fiscal Saída existir, e revisitar as exceções por categoria/marca
    deliberadamente deixadas de fora desta primeira versão.
@@ -596,4 +612,6 @@ desenvolvimento/CI.)
     design 25) e decidir se o evento 16/reabertura automática de ficha (decisão 23) deve ser
     corrigido — ambos os achados foram replicados como no legado, não corrigidos, por serem pontos
     de negócio e não bugs técnicos confirmados. Popular `RegraPiscoent` com os dados reais de
-    `PISCOENT` (decisão 26) antes de usar `PisCofinsEntradaService` em produção.
+    `PISCOENT` (decisão 26) antes de usar `PisCofinsEntradaService` em produção. Antes de expor
+    `importarComoPago` a um fluxo de importação em massa real, decidir sobre a validação de valor
+    (decisão 29).
