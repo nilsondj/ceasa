@@ -1,8 +1,8 @@
 # gan-cadastros
 
-Reescrita em **Java (Spring Boot)** de cinco módulos do sistema GAN (ERP legado em
+Reescrita em **Java (Spring Boot)** de seis módulos do sistema GAN (ERP legado em
 xHarbour/Harbour da Fast Shop S.A.): **Cadastros**, **Estoque**, **Trocas e Devoluções**,
-**Catálogo de Produtos** e **Vendas/PDV/Comissões**.
+**Catálogo de Produtos**, **Vendas/PDV/Comissões** e **Financeiro**.
 
 Pipeline seguido para cada módulo:
 
@@ -224,6 +224,62 @@ completa):
   paralelos de bônus, cada um com sua própria tabela de origem não portada
 - Campanha "Produto Ouro" (`GOLDEN_PRODUCT`/`comissaoProdOuro`) e sua persistência em `VMBASE`
 
+## Módulo Financeiro
+
+Sexto módulo do pipeline. Baseado em
+[`docs-claude/business-rules/07-financeiro-indice.md`](../docs-claude/business-rules/07-financeiro-indice.md)
+(+ 07a) — mesmo princípio de **profundidade sobre amplitude**: esta primeira versão cobre só
+Contas a Receber/Liberação de Crédito (sub-tema 07a), complementando diretamente o `CreditoService`
+já existente no módulo Cadastros. Boletos bancários, pedido de compra/nota de débito e liberação de
+NF de entrada/ocorrências (07b-07d) ficam fora, ver abaixo.
+
+**Implementado:**
+- `TituloReceber` (TCREC) — título de contas a receber; valor negativo representa um crédito de
+  devolução/troca/nota de crédito
+- `LiberacaoCredito` (FLIBCRED) — autorização de uso de um crédito por alçada
+- `CreditoElegibilidadeService` — critério único de "crédito elegível a liberação"
+  (`RVAL<0`+`!RBAIX`+`RUSERBX` vazio+`RDOCTIP` nas réguas de crédito), unificando 6 cópias
+  espalhadas do mesmo critério no legado
+- `StatusCreditoService` — máquina de estados calculada dinamicamente (`A_LIBERAR`/`LIBERADO`/
+  `BAIXADO`), equivalente a `RetStatusCred`
+- `AlcadaCreditoService` — combina por união a alçada por gerência de tabela (`SGANGER`, com as
+  regras especiais de E-commerce/Corporativo/Lista de Casamento) e a régua `_ALCADA_CREDITO`
+- `LiberacaoCreditoService` — efetivação da liberação (equivalente a `LiberarCredito`), incluindo
+  re-liberação de crédito já liberado
+- `BaixaTituloService` — baixa manual de caixa com rateio de pagamento parcial vs. total
+  (equivalente a `cxb_cr_Baixar`)
+- `EstornoPixService` — baixa automática parcial-acumulativa por estorno PIX (equivalente a
+  `baixaDevEstornoPix`)
+- `TransferenciaTitularidadeCreditoService` — transferência de titularidade de crédito entre
+  clientes (equivalente a `movcredito.prg`)
+- API REST: criação/consulta de título, liberação, baixa manual, estorno PIX, transferência de
+  titularidade, cálculo de alçada
+
+**Correção deliberada em relação ao legado (achado 🔴 da Fase 2)**: `movcredito.prg` transfere a
+titularidade de um crédito financeiro **sem qualquer verificação de alçada** — o único controle no
+legado era a restrição de acesso ao menu (originalmente liberado só para uma usuária específica) e
+um log textual pós-fato. `TransferenciaTitularidadeCreditoService` exige a mesma verificação de
+alçada por tabela usada na liberação de crédito comum, já que a Fase 2 não encontrou justificativa
+de negócio documentada para um controle mais fraco nesse fluxo.
+
+**Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
+completa):
+- Boletos bancários (07b, dois modelos completamente diferentes: "sem registro" via arquivo de
+  retorno do banco, e "com registro"/Cobrança Escritural via SAP), pedido de compra/nota de débito
+  (07c) e liberação de NF de entrada/ocorrências/expiração de pedido (07d)
+- `api-credit.prg` inteiro (API de crédito exposta ao site/app: `getCredits`, `releaseCredit`,
+  `getPaymentStatusByCart`, `creditReservation`, `consultaReservaDV`) — depende de carrinho de
+  compras e integração VTEX/logística (`TERRALIB`/`TERRAINHD`), fora de escopo
+- Baixa automática em lote por reconciliação de caixa (`lista_pend_tcrec.prg`, cruza com
+  `TLOJMOV`/`FSAPCTB`/SAP) e por atraso em cartão/meio eletrônico
+  (`sustain_agingfinc_financ.prg`, que hoje só executa a baixa automática — o achado 🔴 da Fase 2
+  registra que o CSV de aging que dá nome ao programa está com a geração desativada) — ambas
+  dependem de integrações externas (caixa, SAP) não portadas
+- Módulo de Concessão de Crédito a Parceiros (`DMND0002052`) — financiamento direto ao cliente por
+  parceiro financeiro, mecanismo separado de `TCREC`/`RCREDUS`, não aprofundado na Fase 2
+- Integração VTEX (Gift Card) e envio de e-mail de notificação da liberação — efeitos colaterais de
+  infraestrutura/integração, não regra de negócio central
+
 ## Decisões de design que precisam de validação do time de negócio antes de produção
 
 1. **`StatusCadastro`** (`CreditoService`) — consolida os 4 mecanismos de bloqueio do legado
@@ -274,6 +330,17 @@ completa):
     já registra que o nome da coluna `COMISSAO_MISTA_PERCENTUAL.TETO_FAT` sugere um valor
     monetário, mas o código a usa como taxa percentual sobre o excedente; replicado como
     percentual aqui, mas vale confirmar com o time de banco de dados antes de produção.
+14. **Alçada exigida em `TransferenciaTitularidadeCreditoService`** — o legado (`movcredito.prg`)
+    não exige alçada nesse fluxo; esta reescrita exige, por analogia com `LiberacaoCreditoService`.
+    Confirmar com o time de auditoria/segurança se esse nível de controle é o desejado ou se há um
+    motivo de negócio para o fluxo original ser mais permissivo.
+15. **`SGANGER` (gerência de tabela/filial) não modelada como entidade** (`AlcadaCreditoService`,
+    `GerenciaTabelaFilial`) — quem chama resolve a lista de gerências do usuário externamente,
+    mesmo tipo de simplificação já feita no módulo Cadastros para `GANSAFETY`/`GANSAFEMOD`.
+16. **`RUSERBX = 'FINANC.'` com dois significados** (`EstornoPixService`) — mesmo valor sentinela
+    já usado em `01a-cliente-fornecedor-credito.md` para "bloqueado financeiro" e aqui para "baixa
+    automática de estorno PIX", replicado idêntico ao legado; considerar separar em campos/enums
+    distintos antes de produção (mesmo achado já registrado para `RUSERBX`/`RSTATUS` na Fase 2).
 
 ## Como rodar
 
@@ -283,12 +350,12 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 143 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
-     Catálogo de Produtos + Vendas/PDV/Comissões) compilam sem erro.
-   - **Os 159 testes unitários passam de verdade** (24 de Cadastros + 17 de Estoque + 45 de
-     Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões) — não só
-     compilam. Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões
-     anteriores deste projeto, na ausência de `mvn`).
+   - **Todos os 170 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+     Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro) compilam sem erro.
+   - **Os 200 testes unitários passam de verdade** (24 de Cadastros + 17 de Estoque + 45 de
+     Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
+     Financeiro) — não só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem usada
+     nas sessões anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
      - `Set.of(...).contains(null)` lança `NullPointerException` em Java moderno (diferente de
        um `HashSet`) — `RegraElegibilidadeService` (Trocas) chamava isso diretamente com
@@ -325,14 +392,14 @@ desenvolvimento/CI.)
 
 ## Próximos passos sugeridos
 
-1. Resolver as 13 decisões de design listadas acima com o time de negócio.
+1. Resolver as 16 decisões de design listadas acima com o time de negócio.
 2. Escrever testes de integração com `ApplicationContext`/`@DataJpaTest` — hoje só há testes
    unitários puros (rápidos, mas não cobrem Flyway/mapeamento JPA real).
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
    (`gan-web`?), já que o projeto cresceu além do módulo Cadastros — adiado para não causar
    churn desnecessário enquanto o projeto ainda está em fase de prova de conceito.
-4. Próximo módulo candidato: ver `docs-claude/business-rules/` (Financeiro, ou Fiscal Saída —
-   este último de maior risco, recomendado por último).
+4. Próximo módulo candidato: ver `docs-claude/business-rules/` (Fiscal Saída — maior risco,
+   recomendado por último — ou Preços/Frete/Parâmetros, ou Integrações RH/Diversos).
 5. Específico do módulo Trocas: implementar a emissão fiscal real da NF de devolução/entrada
    quando o módulo Fiscal Saída existir, e revisitar as exceções por categoria/marca
    deliberadamente deixadas de fora desta primeira versão.
@@ -344,3 +411,7 @@ desenvolvimento/CI.)
    um bug de migração em potencial, não só uma decisão de design. Também mapear a rotina externa
    `recal_comis` (pré-requisito do job batch `ger_extrvend`, não localizada na Fase 2) antes de
    portar `GravaExtrato()`/`EXTRVEND`.
+8. Específico do módulo Financeiro: antes de portar boletos bancários (07b), confirmar com o DBA a
+   estrutura completa de `BOL_REGISTRO` (não documentada na Fase 1, reconstruída por uso no
+   código) e decidir o redesenho de status de boleto (`RETBOLBRAD.STATUS='C'` significa sucesso E
+   erro terminal, indistinguíveis sem olhar outro campo).

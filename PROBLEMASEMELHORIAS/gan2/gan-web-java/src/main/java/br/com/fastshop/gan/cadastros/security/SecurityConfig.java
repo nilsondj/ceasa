@@ -71,6 +71,12 @@ public class SecurityConfig {
                             .hasAnyRole("GERENTE", "ADMIN")
                         .requestMatchers("/api/comissoes/**")
                             .hasAnyRole("VENDEDOR", "GERENTE", "ADMIN")
+                        // Liberação de crédito, baixa e transferência de titularidade movem
+                        // dinheiro/crédito do cliente — restrito a quem opera o financeiro,
+                        // nunca aberto a qualquer papel de venda. Ver
+                        // docs-claude/business-rules/07a-contas-receber-liberacao-credito.md.
+                        .requestMatchers("/api/financeiro/**")
+                            .hasAnyRole("FINANCEIRO", "GERENTE", "ADMIN")
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();
