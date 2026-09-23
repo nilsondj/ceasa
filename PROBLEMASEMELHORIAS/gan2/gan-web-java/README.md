@@ -356,10 +356,10 @@ Oitavo módulo do pipeline. Baseado em
 (+ 10a, 10b) — a Fase 2 descreve este como "o domínio mais heterogêneo": um agrupamento de
 sub-temas pequenos e independentes (Assistência Técnica/RMA, Controle de ICMS-ST/NFS-e/PIS-COFINS/
 Consignação, CRM/Normativos, RH). Esta versão cobre o núcleo da Assistência Técnica (10a — máquina
-de estados da ficha técnica) e duas das quatro partes de 10b: a cascata de PIS/COFINS na entrada
-(`PISCOENT`) e o controle de recolhimento de ICMS-ST (`STCONTROLE`). Devolução ao fornecedor, a
-ficha física WMS, `NFEIMPORTA`/`ETERCMOV` (as duas partes restantes de 10b) e os sub-temas
-10c/10d ficam fora, ver abaixo.
+de estados da ficha técnica) e três das quatro partes de 10b: a cascata de PIS/COFINS na entrada
+(`PISCOENT`), o controle de recolhimento de ICMS-ST (`STCONTROLE`) e o núcleo de negócio da
+importação de retorno de RPS/NFS-e (`NFEIMPORTA`). Devolução ao fornecedor, a ficha física WMS,
+`ETERCMOV` (única parte restante de 10b) e os sub-temas 10c/10d ficam fora, ver abaixo.
 
 **Implementado:**
 - `FichaTecnica` (EATEC/EATEC_R, unificadas numa única tabela com flag `arquivada`) e `LogFicha`
@@ -387,6 +387,12 @@ ficha física WMS, `NFEIMPORTA`/`ETERCMOV` (as duas partes restantes de 10b) e o
   `relst.prg`
 - API REST: confirmação de recolhimento, importação em lote como pago, geração de GARE,
   contabilização de ICMS-ST
+- `ImportacaoRpsService` — processamento de uma linha de detalhe do arquivo de retorno de RPS/
+  NFS-e (localização de RPS/inscrição municipal, decisão de gravar número de NFS-e válido vs.
+  cancelamento), equivalente a `NFEImportaSaoPaulo()` e demais prefeituras
+- `NfseContabilizacaoService` — decide contabilização (incluindo AVP de cartão POSA) e a
+  transição de status pós-importação, equivalente a `NFEContabiliza()`
+- API REST: processamento de linha de RPS, avaliação de contabilização
 
 **Correção deliberada em relação ao legado (achado 🟡 da Fase 2, §7.2)**: o legado tem cinco
 caminhos de código independentes que arquivam uma ficha, e um deles (saída física da rua D via
@@ -403,12 +409,13 @@ completa):
   rua D
 - Os caminhos de criação automática de ficha via checklist de troca (`ass_tec()`) que dependem do
   módulo Trocas — herança de doação, cálculo de custo líquido de troca
-- Dentro de 10b: `NFEIMPORTA` (importação de retorno de RPS/NFS-e por prefeitura, com
-  cancelamento automático de nota disparado pelo próprio arquivo) e `ETERCMOV` (estoque de
-  terceiros/consignação — job batch de reconciliação com um bug suspeito de cálculo em ambiente
-  Oracle, achado 🔴 não confirmado). O levantamento de pendências de ST (varredura de
-  `ERENT`/`ERECOMP`) também não é portado — `ControleIcmsStService` cobre só o ciclo de vida a
-  partir da confirmação de pagamento.
+- Dentro de 10b: os **parsers de layout posicional por prefeitura** (São Paulo/Barueri/Rio de
+  Janeiro/Taboão da Serra/Votorantim — `NFEValidaImporta*()`, checksums de arquivo) não são
+  portados; `ImportacaoRpsService` assume que a linha já foi extraída do arquivo por quem chama.
+  `ETERCMOV` (estoque de terceiros/consignação — job batch de reconciliação com um bug suspeito de
+  cálculo em ambiente Oracle, achado 🔴 não confirmado) também fica fora. O levantamento de
+  pendências de ST (varredura de `ERENT`/`ERECOMP`) não é portado — `ControleIcmsStService` cobre
+  só o ciclo de vida a partir da confirmação de pagamento.
 - Sub-temas 10c (CRM/Correios/Normativos) e 10d (RH — ponto eletrônico/pontos de vendedor)
 - Rotinas administrativas sem trilha de auditoria (`edita_serie_ficha()`, `deleta_ficha_aprov()`,
   inserção manual livre em `EATEC_LOG`) — a Fase 2 marcou como achado de compliance, não como
@@ -524,6 +531,17 @@ completa):
     fielmente o risco documentado de `importa_dados()`: qualquer arquivo/chamada marca o item
     como pago sem conferência de valor. Decidir antes de produção se o sistema novo exige
     casamento de valor ou conferência por amostragem.
+30. **Cancelamento de NFS-e disparado automaticamente pela importação do retorno**
+    (`ImportacaoRpsService`) — a única "aprovação humana" é a confirmação genérica de processar o
+    arquivo inteiro, antes de saber quais notas dentro dele estão canceladas; não há tela de
+    confirmação específica por nota. Replicado idêntico ao legado; confirmar com o time fiscal se
+    isso é aceitável no sistema novo (ponto de validação humana #4 da Fase 2 para este sub-tema).
+31. **`NfseContabilizacaoService` não é idempotente por design** — assume ser chamado uma única
+    vez, logo após importar um arquivo específico (como o legado, que filtra por nome de arquivo).
+    Chamar de novo sobre uma nota já contabilizada e cancelada dispara nova contabilização
+    (presumivelmente estorno, não confirmado na Fase 2). Não há transação amarrando esta avaliação
+    à gravação da importação anterior — em caso de falha aqui, os dados já gravados não são
+    desfeitos, igual ao legado (ponto de validação humana #5 da Fase 2).
 
 ## Como rodar
 
@@ -533,12 +551,12 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 240 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 250 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos) compilam sem erro.
-   - **Os 292 testes unitários passam de verdade** (24 de Cadastros + 17 de Estoque + 45 de
+   - **Os 307 testes unitários passam de verdade** (24 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
-     Financeiro + 43 de Preços/Frete/Parâmetros + 49 de Integrações Externas/RH/Diversos) — não só
+     Financeiro + 43 de Preços/Frete/Parâmetros + 64 de Integrações Externas/RH/Diversos) — não só
      compilam. Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões
      anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
@@ -577,15 +595,15 @@ desenvolvimento/CI.)
 
 ## Próximos passos sugeridos
 
-1. Resolver as 29 decisões de design listadas acima com o time de negócio.
+1. Resolver as 31 decisões de design listadas acima com o time de negócio.
 2. Escrever testes de integração com `ApplicationContext`/`@DataJpaTest` — hoje só há testes
    unitários puros (rápidos, mas não cobrem Flyway/mapeamento JPA real).
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
    (`gan-web`?), já que o projeto cresceu além do módulo Cadastros — adiado para não causar
    churn desnecessário enquanto o projeto ainda está em fase de prova de conceito.
 4. Próximo módulo candidato: ver `docs-claude/business-rules/` (Fiscal Saída — maior risco,
-   recomendado por último — ou os sub-temas restantes: `NFEIMPORTA`/`ETERCMOV` (resto de 10b),
-   CRM/RH (10c-10d), ou Preços/Frete/Parâmetros 08b/08c).
+   recomendado por último — ou os sub-temas restantes: `ETERCMOV` (última parte de 10b), CRM/RH
+   (10c-10d), ou Preços/Frete/Parâmetros 08b/08c).
 5. Específico do módulo Trocas: implementar a emissão fiscal real da NF de devolução/entrada
    quando o módulo Fiscal Saída existir, e revisitar as exceções por categoria/marca
    deliberadamente deixadas de fora desta primeira versão.
@@ -614,4 +632,6 @@ desenvolvimento/CI.)
     de negócio e não bugs técnicos confirmados. Popular `RegraPiscoent` com os dados reais de
     `PISCOENT` (decisão 26) antes de usar `PisCofinsEntradaService` em produção. Antes de expor
     `importarComoPago` a um fluxo de importação em massa real, decidir sobre a validação de valor
-    (decisão 29).
+    (decisão 29). Antes de portar os parsers de arquivo de RPS/NFS-e por prefeitura, confirmar as
+    decisões 30 e 31 (cancelamento automático sem gate por nota, e a falta de transação entre
+    importação e contabilização).
