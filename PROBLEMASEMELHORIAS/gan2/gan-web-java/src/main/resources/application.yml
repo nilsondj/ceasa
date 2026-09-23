@@ -63,6 +63,36 @@ gan:
       # Mesma janela de 30 dias do legado (trocas.prg:4757-4766) para o grupo GERENTE aprovar
       # uma ficha — ver AprovacaoTrocaService.
       janela-dias-gerente: 30
+  comissoes:
+    regua:
+      # O legado não expira o cache por padrão (só invalida por escrita ou via ReguaTimeOut
+      # explícito) — 0 replica esse comportamento. Ver ReguaService.
+      cache-ttl-segundos: 0
+      reguas-virtuais:
+        # Réguas calculadas em código no legado a partir de grupo de usuário (montagrp()), não
+        # lidas de GANREGUA — ver gan_regua.prg:66-77 e nota de simplificação em ReguaService.
+        chaves: _ASSCOML,_RUA,_GREGIONAL,_GGERALOPER
+    comis-prod:
+      # Seis das doze regras de ComisProd() (ganlib2.prg:56133-56278) são valores fixos
+      # hardcoded no legado — aqui viraram parâmetros configuráveis. Ponto de validação humana
+      # da Fase 2: confirmar vigência atual de cada percentual/valor com o time comercial.
+      srv-automacao:
+        percentual: 1.5
+      garantia:
+        valor-minimo: 6
+        percentual: 6
+        limite-valor: 100
+      seguro:
+        # Data de corte "Nova Seguradora" (EhNovaSegRoubo) não foi localizada com precisão na
+        # Fase 2 — valor abaixo é um placeholder que precisa de confirmação do time de negócio
+        # antes de produção (ver Decisões de design no README).
+        data-corte-nova-seguradora: 2010-01-01
+        valor-minimo-legado: 3
+        percentual-legado: 3
+      combo:
+        valor-fixo: 5
+      default:
+        valor-fixo: 8
 
 ---
 spring:

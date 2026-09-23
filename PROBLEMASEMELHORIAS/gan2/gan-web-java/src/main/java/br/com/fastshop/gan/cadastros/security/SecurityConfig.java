@@ -62,6 +62,15 @@ public class SecurityConfig {
                         // docs-claude/business-rules/06a-cadastro-produto-mat.md.
                         .requestMatchers("/api/catalogo/**")
                             .hasAnyRole("CATALOGO", "GERENTE", "ADMIN")
+                        // Réguas de parâmetro são configuração transversal usada por todo o GAN —
+                        // consulta é liberada para quem opera vendas/PDV, mas gravar um novo valor
+                        // (equivalente a F_Grava_Valor_Regua) exige papel de gerência/administração,
+                        // já que uma régua mal configurada afeta comissão de todos os vendedores.
+                        // Ver docs-claude/business-rules/05b-comissao-regua-extrato.md.
+                        .requestMatchers(HttpMethod.PUT, "/api/comissoes/reguas/**")
+                            .hasAnyRole("GERENTE", "ADMIN")
+                        .requestMatchers("/api/comissoes/**")
+                            .hasAnyRole("VENDEDOR", "GERENTE", "ADMIN")
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();

@@ -1,8 +1,8 @@
 # gan-cadastros
 
-Reescrita em **Java (Spring Boot)** de quatro módulos do sistema GAN (ERP legado em
-xHarbour/Harbour da Fast Shop S.A.): **Cadastros**, **Estoque**, **Trocas e Devoluções** e
-**Catálogo de Produtos**.
+Reescrita em **Java (Spring Boot)** de cinco módulos do sistema GAN (ERP legado em
+xHarbour/Harbour da Fast Shop S.A.): **Cadastros**, **Estoque**, **Trocas e Devoluções**,
+**Catálogo de Produtos** e **Vendas/PDV/Comissões**.
 
 Pipeline seguido para cada módulo:
 
@@ -174,6 +174,56 @@ completa):
 - ~15 das ~30 regras de `MDM_valida_CadProd()` (dimensões físicas, categorias de seguro/
   garantia) — dependem de tabelas/limites não documentados com precisão suficiente na Fase 2
 
+## Módulo Vendas/PDV/Comissões
+
+Quinto módulo do pipeline. Baseado em
+[`docs-claude/business-rules/05-vendas-pdv-indice.md`](../docs-claude/business-rules/05-vendas-pdv-indice.md)
+(+ 05b) — o maior módulo documentado até aqui (78 arquivos candidatos, ~3.400 linhas de
+documentação, cobrindo PDV/Caixa/TEF, comissão de vendedor, base de vendas/cupom/metas e
+agendamento de serviço/integrações e-commerce). Segue o mesmo princípio de **profundidade sobre
+amplitude** do módulo Cadastros: esta primeira versão cobre só o motor de comissionamento
+(sub-tema 05b) — PDV/Caixa/TEF, base de vendas/cupom/metas e agendamento/integrações e-commerce
+ficam fora, ver abaixo.
+
+**Implementado:**
+- `ReguaService` — equivalente a `Regua()`/`F_Grava_Valor_Regua` (`gan_regua.prg`): mecanismo
+  transversal de parâmetros chave/lista-de-valores usado por praticamente todo o GAN (não só
+  comissão), com cache em memória (TTL opcional, configurável), réguas "especiais" sem separador,
+  e fail-fast em régua não configurada
+- `ComisProdService` — equivalente a `ComisProd()` (`ganlib2.prg:56133-56278`): cascata de decisão
+  de comissão de serviço com 12 regras ordenadas (primeira condição verdadeira decide, as demais
+  não são avaliadas) — automação, GIAR, instalação, garantia, seguro (com o corte "Nova
+  Seguradora"), combo, NIO, Suporte Digital, POSA
+- `ComissaoMistaService` — ciclo de apuração (dia 24 a dia 23, não o mês calendário), percentual
+  por categoria de item (acessório/produto/serviço/habilitação) e acréscimo por faturamento acima
+  do teto — equivalente a `CalculaPeriodoVigenciaComissao`/`ComissaoMista_PercComissao`/
+  `AcrescimoComissaoMista` (`lib_m1.prg`, `ger_extrvend.prg`)
+- API REST: consulta/gravação de régua, cálculo de comissão de serviço, ciclo/percentual/
+  acréscimo de Comissão Mista
+
+**Correção deliberada em relação ao legado**: o legado, ao encontrar uma régua desconhecida num
+contexto interativo, encerra a aplicação inteira (`close all` + `break`). Numa API web isso
+derrubaria o servidor para todos os usuários — aqui vira uma exceção de negócio por requisição,
+preservando a intenção de "nunca assumir vazio silenciosamente" sem o efeito colateral.
+
+**Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
+completa):
+- PDV/Caixa/TEF (`05a`) inteiro — inclui o achado 🔴 da Fase 2 sobre `LancaFinanceira` (Oracle e
+  DBF bloqueiam/liberam a mesma condição de forma invertida), que precisa de validação do time
+  antes de qualquer porte
+- Base de Vendas/Cupom Fiscal/Metas (`05c`) e Agendamento de Serviço/Integrações E-commerce (`05d`)
+- Os motores completos de comissão M1 (`M1_CalcPercComis`/`M1_COMISSAO_ATENDENTES`) e a
+  elegibilidade de Comissão Mista por cargo/lotação (`ComissaoMista_ValidaVendedor`/`RHVENDED`) —
+  `ComisProdService`/`ComissaoMistaService` aceitam o percentual/elegibilidade já resolvidos por
+  quem chama, em vez de recalculá-los
+- `GravaExtrato()`/`EXTRVEND` (job batch que materializa cada evento comissionável) — upsert por
+  chave natural com 23 parâmetros posicionais, 18 tipos de evento; não portado nesta primeira
+  versão
+- Comissão cruzada Fast Life (coordenador 0,2%, representante comercial 0,3%, repasse
+  1,1%/0,4%) e Política de Remuneração de gerente (`AnalisaPoliticaRemuneracao`) — regimes
+  paralelos de bônus, cada um com sua própria tabela de origem não portada
+- Campanha "Produto Ouro" (`GOLDEN_PRODUCT`/`comissaoProdOuro`) e sua persistência em `VMBASE`
+
 ## Decisões de design que precisam de validação do time de negócio antes de produção
 
 1. **`StatusCadastro`** (`CreditoService`) — consolida os 4 mecanismos de bloqueio do legado
@@ -212,6 +262,18 @@ completa):
 10. **Variante de custo "bonificada" (CDPB)** (`CustoReposicaoService`/`VarianteCusto`) — não
     portada; a regra de elegibilidade original foi comentada no legado e substituída por
     verdadeiro incondicional, candidato a bug. Decidir com o time de precificação se/como portar.
+11. **Percentuais/valores fixos hardcoded de `ComisProd()`** (`ComisProdService`) — seis das doze
+    regras (1,5% automação, R$6/6% garantia, R$3/3% seguro legado, R$5 combo, R$8 default, limiar
+    de R$100) viraram configuráveis (`gan.comissoes.comis-prod.*`), mas ainda com os mesmos
+    valores do legado — confirmar vigência atual com o time comercial antes de produção.
+12. **Data de corte "Nova Seguradora"** (`ComisProdService`, `gan.comissoes.comis-prod.seguro.
+    data-corte-nova-seguradora`) — a Fase 2 não localizou a data exata de `EhNovaSegRoubo()`; o
+    valor configurado (`2010-01-01`) é um placeholder que precisa de confirmação do time de
+    negócio antes de produção.
+13. **Coluna `TETO_FAT` como percentual, não valor monetário** (`ComissaoMistaService`) — a Fase 2
+    já registra que o nome da coluna `COMISSAO_MISTA_PERCENTUAL.TETO_FAT` sugere um valor
+    monetário, mas o código a usa como taxa percentual sobre o excedente; replicado como
+    percentual aqui, mas vale confirmar com o time de banco de dados antes de produção.
 
 ## Como rodar
 
@@ -221,12 +283,12 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todas as 171 classes principais** (Cadastros + Estoque + Trocas e Devoluções + Catálogo
-     de Produtos) compilam sem erro.
-   - **Os 124 testes unitários passam de verdade** (24 de Cadastros + 17 de Estoque + 45 de
-     Trocas e Devoluções + 38 de Catálogo de Produtos) — não só compilam. Rodados via JUnit
-     Platform Launcher (a mesma abordagem usada nas sessões anteriores deste projeto, na
-     ausência de `mvn`).
+   - **Todos os 143 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+     Catálogo de Produtos + Vendas/PDV/Comissões) compilam sem erro.
+   - **Os 159 testes unitários passam de verdade** (24 de Cadastros + 17 de Estoque + 45 de
+     Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões) — não só
+     compilam. Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões
+     anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
      - `Set.of(...).contains(null)` lança `NullPointerException` em Java moderno (diferente de
        um `HashSet`) — `RegraElegibilidadeService` (Trocas) chamava isso diretamente com
@@ -263,17 +325,22 @@ desenvolvimento/CI.)
 
 ## Próximos passos sugeridos
 
-1. Resolver as 10 decisões de design listadas acima com o time de negócio.
+1. Resolver as 13 decisões de design listadas acima com o time de negócio.
 2. Escrever testes de integração com `ApplicationContext`/`@DataJpaTest` — hoje só há testes
    unitários puros (rápidos, mas não cobrem Flyway/mapeamento JPA real).
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
    (`gan-web`?), já que o projeto cresceu além do módulo Cadastros — adiado para não causar
    churn desnecessário enquanto o projeto ainda está em fase de prova de conceito.
-4. Próximo módulo candidato: ver `docs-claude/business-rules/` (Vendas/PDV/Comissões,
-   Financeiro, ou Fiscal Saída — este último de maior risco, recomendado por último).
+4. Próximo módulo candidato: ver `docs-claude/business-rules/` (Financeiro, ou Fiscal Saída —
+   este último de maior risco, recomendado por último).
 5. Específico do módulo Trocas: implementar a emissão fiscal real da NF de devolução/entrada
    quando o módulo Fiscal Saída existir, e revisitar as exceções por categoria/marca
    deliberadamente deixadas de fora desta primeira versão.
 6. Específico do módulo Catálogo: decidir a formação de preço de venda (`revetb.prg`) — extrair
    as comissões hardcoded por tabela/linha para configuração explícita, validando cada uma com
    o time comercial antes de portar (a Fase 2 já documenta incerteza histórica em várias delas).
+7. Específico do módulo Vendas/PDV/Comissões: antes de expandir para PDV/Caixa/TEF (`05a`),
+   validar com o time de negócio o achado 🔴 de `LancaFinanceira` (Oracle x DBF invertidos) — é
+   um bug de migração em potencial, não só uma decisão de design. Também mapear a rotina externa
+   `recal_comis` (pré-requisito do job batch `ger_extrvend`, não localizada na Fase 2) antes de
+   portar `GravaExtrato()`/`EXTRVEND`.
