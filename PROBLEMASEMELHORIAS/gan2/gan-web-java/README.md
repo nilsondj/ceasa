@@ -284,12 +284,12 @@ completa):
 
 Sétimo módulo do pipeline. Baseado em
 [`docs-claude/business-rules/08-precos-frete-parametros-indice.md`](../docs-claude/business-rules/08-precos-frete-parametros-indice.md)
-(+ 08a) — mesmo princípio de **profundidade sobre amplitude**: esta primeira versão cobre só
-Parâmetros Centrais do Sistema (sub-tema 08a), especificamente o gerador de identificadores e a
-rotação de série fiscal. Tabela de preço/celular (08b), cálculo de frete/agendamento (08c) e
-natureza de operação/calendário (08d) ficam fora, ver abaixo.
+(+ 08a, 08d) — mesmo princípio de **profundidade sobre amplitude**: esta versão cobre Parâmetros
+Centrais do Sistema (08a: gerador de identificadores e rotação de série fiscal) e Natureza de
+Operação/Calendário/CFOP (08d: determinação de CFOP, feriados/dia útil, prazo de remessa). Tabela
+de preço/celular (08b) e cálculo de frete/agendamento (08c) ficam fora, ver abaixo.
 
-**Implementado:**
+**Implementado (08a — Parâmetros Centrais):**
 - `ParametroFilial` (SPARAMTO, escopo mínimo) e `ContadorSequencia` (simula uma {@code SEQUENCE}
   Oracle por tipo+filial)
 - `ConsultaIdService` — leitura somente-leitura do contador atual, equivalente a `ConsultaId()`
@@ -299,8 +299,22 @@ natureza de operação/calendário (08d) ficam fora, ver abaixo.
   documento, entre o mecanismo novo (sequence) e o antigo (campo de `SPARAMTO` com lock)
 - `RotacaoSerieService` — rotação automática de série fiscal ao esgotar o contador, equivalente a
   `GetNewSerie()`
-- API REST: consulta/geração de ID, cálculo de próxima série, cadastro mínimo de parâmetro de
-  filial
+
+**Implementado (08d — Natureza de Operação/Calendário/CFOP):**
+- `DeterminacaoCfopVendaService` — CFOP de uma venda por UF origem/destino, contribuinte, Zona
+  Franca de Manaus e substituição tributária, equivalente a `acfop()`
+- `CfopService` — CFOP por tipo de movimento interno, equivalente a `Retorna_CfOP()`, com uma
+  **tabela de decisão configurável** (`SufixoCfop`) no lugar dos 66 blocos `case` hardcoded do
+  legado (ver correção deliberada abaixo)
+- `FeriadoService` — as **duas** funções de feriado independentes do legado: `feriado()`
+  (`TFERIADO` + lista fixa de 8 feriados nacionais) e `eh_feriado()`/`retorna_dia_util()`
+  (`ECALEND`, granularidade nacional/estadual/municipal) — mecanismos que não se consultam
+  mutuamente, preservados independentes aqui
+- `PrazoRemessaService` — prazo de antecedência de emissão de remessa por filial e dia da semana
+  da entrega, equivalente a `busca_prazo_remessa()`, com o padrão de 5 dias quando a filial não
+  tem registro
+- API REST: consulta/geração de ID, cálculo de próxima série, cadastro de parâmetro de filial,
+  determinação de CFOP (venda e movimento), verificação de feriado/dia útil, prazo de remessa
 
 **Correções deliberadas em relação ao legado:**
 - O caminho legado usava `RLock()` num laço de espera indefinida, sem timeout (achado 🔴 da
@@ -308,12 +322,24 @@ natureza de operação/calendário (08d) ficam fora, ver abaixo.
 - `NFS2` não tinha, no legado, **nenhuma** proteção contra estouro do contador ("incremento
   simples, sem rollover" — achado explícito da Fase 2, candidato a corrupção de dado). Esta
   reescrita aplica a mesma proteção de reinício em 1 já usada por `NFSERVICO`/`NFCE`.
+- **Bug `[C3]` de `Retorna_CfOP()` corrigido estruturalmente, não só pontualmente**: o legado tinha
+  o tipo de movimento `"R2"` (devolução de venda) duplicado em dois blocos `case`, e o `do case`
+  sempre casava com o primeiro (que ignorava substituição tributária) — o próprio autor escreveu
+  uma versão corrigida (`Retorna_CfOP_New`) que nunca chegou a ser chamada em produção. Em vez de
+  portar os 66 blocos `case` (replicando o risco de duplicidade que causou o bug), `CfopService`
+  usa uma tabela de decisão com chave única `(tipoMovimento, comSubstituicaoTributaria)` — essa
+  classe de bug é estruturalmente impossível de reproduzir nesse desenho.
 
 **Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
 completa):
 - Tabela de preço/celular (08b — inclui outro achado 🔴 de aprovação automática sem alçada,
-  `rtabelaE`), cálculo de frete/agendamento (08c) e natureza de operação/calendário/CFOP (08d —
-  inclui o achado 🔴 do bug de CFOP conhecido e nunca corrigido em produção, `Retorna_CfOP_New`)
+  `rtabelaE`) e cálculo de frete/agendamento (08c)
+- `SNOP` (Natureza de Operação) e `CALENDARIO`/`EVENTO_DT` (calendário de coleta/entrega) — a
+  Fase 2 não encontrou nenhuma tela de manutenção nem nenhum consumidor de regra de negócio para
+  nenhuma das duas tabelas; não há comportamento ativo confirmado para portar (ver decisão de
+  design no README)
+- A lista completa de ~30 tipos de movimento e seus sufixos de `Retorna_CfOP()` — a tabela
+  `SufixoCfop` fica vazia até ser populada com os dados reais de produção
 - `congela.prg` (travamento de spool de impressão de NF) — a Fase 2 confirmou que a rotina está
   **desativada em produção** (código morto: `Myalert("Rotina Desativada"); break` logo na
   segunda linha executável) — não há comportamento ativo para portar
@@ -393,6 +419,16 @@ completa):
 19. **Pool `FREMCONT` não portado** (`GeradorIdService`) — overflow de `DOCINT` sempre aborta
     aqui; filiais CD (63/Caj3) que no legado consomem de um pool de números reservados
     precisarão desse mecanismo antes de produção, se ainda for necessário.
+20. **Bug `[C3]` de `Retorna_CfOP()` — comportamento correto ou compatível?** (`CfopService`) —
+    esta reescrita sempre aplica a lógica documentada como correta (`R2` considera substituição
+    tributária). Confirmar com o time fiscal se isso pode gerar CFOPs diferentes dos já emitidos
+    historicamente para devoluções `"R2"`, e se isso é aceitável ou exige uma regra de transição.
+21. **Tabela `SufixoCfop` vazia** (`CfopService`) — a reescrita não tem, ainda, o mapeamento real
+    de ~30 tipos de movimento para seus sufixos de CFOP; precisa ser levantado com o time fiscal
+    a partir dos dados de produção (ou da régua `_RNOP` atual) antes de qualquer uso real.
+22. **`SNOP`/`CALENDARIO` sem tela de manutenção portada** — a Fase 2 não encontrou nenhum ponto
+    de gravação ativo para nenhuma das duas tabelas; confirmar se são povoadas via SQL direto/DBA
+    ou por sistema externo antes de decidir se o sistema novo precisa de telas de cadastro.
 
 ## Como rodar
 
@@ -402,12 +438,12 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 184 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 208 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros) compilam
      sem erro.
-   - **Os 219 testes unitários passam de verdade** (24 de Cadastros + 17 de Estoque + 45 de
+   - **Os 243 testes unitários passam de verdade** (24 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
-     Financeiro + 19 de Preços/Frete/Parâmetros) — não só compilam. Rodados via JUnit Platform
+     Financeiro + 43 de Preços/Frete/Parâmetros) — não só compilam. Rodados via JUnit Platform
      Launcher (a mesma abordagem usada nas sessões anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
      - `Set.of(...).contains(null)` lança `NullPointerException` em Java moderno (diferente de
@@ -445,16 +481,15 @@ desenvolvimento/CI.)
 
 ## Próximos passos sugeridos
 
-1. Resolver as 19 decisões de design listadas acima com o time de negócio.
+1. Resolver as 22 decisões de design listadas acima com o time de negócio.
 2. Escrever testes de integração com `ApplicationContext`/`@DataJpaTest` — hoje só há testes
    unitários puros (rápidos, mas não cobrem Flyway/mapeamento JPA real).
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
    (`gan-web`?), já que o projeto cresceu além do módulo Cadastros — adiado para não causar
    churn desnecessário enquanto o projeto ainda está em fase de prova de conceito.
 4. Próximo módulo candidato: ver `docs-claude/business-rules/` (Fiscal Saída — maior risco,
-   recomendado por último — ou Integrações RH/Diversos, ou os demais sub-temas de Preços/Frete/
-   Parâmetros: Tabela de Preço/Celular 08b, Frete/Agendamento 08c, Natureza de Operação/
-   Calendário/CFOP 08d).
+   recomendado por último — ou Integrações RH/Diversos, ou os sub-temas restantes de Preços/
+   Frete/Parâmetros: Tabela de Preço/Celular 08b, Frete/Agendamento 08c).
 5. Específico do módulo Trocas: implementar a emissão fiscal real da NF de devolução/entrada
    quando o módulo Fiscal Saída existir, e revisitar as exceções por categoria/marca
    deliberadamente deixadas de fora desta primeira versão.
@@ -473,7 +508,6 @@ desenvolvimento/CI.)
 9. Específico do módulo Preços/Frete/Parâmetros: antes de expandir para Tabela de Preço (08b),
    fazer a varredura dedicada — já recomendada nos módulos Catálogo/Financeiro/Preços — por todos
    os pontos de "aprovação automática sem gate humano" (agora 3 casos confirmados:
-   `revetb.prg`/Catálogo, `edifat.prg`/Financeiro, `rtabelaE`/Preços). Antes de portar Natureza de
-   Operação (08d), levar ao time fiscal o bug `[C3]` de `Retorna_CfOP()` (substituição tributária
-   não considerada em devolução `"R2"`) — a versão corrigida existe no código-fonte mas nunca é
-   chamada.
+   `revetb.prg`/Catálogo, `edifat.prg`/Financeiro, `rtabelaE`/Preços). Antes de usar `CfopService`
+   com dados reais, popular `SufixoCfop` a partir da tabela `_RNOP`/dados de produção e confirmar
+   com o time fiscal a decisão já tomada aqui sobre o bug `[C3]` (ver decisão de design 20).
