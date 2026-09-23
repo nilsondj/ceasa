@@ -82,6 +82,11 @@ public class SecurityConfig {
                         // nunca a qualquer usuário de cadastro/venda. Ver
                         // docs-claude/business-rules/08a-parametros-sparamto.md.
                         .requestMatchers("/api/parametros/**").hasRole("ADMIN")
+                        // Ficha técnica de assistência é operada por SAC/logística, não por
+                        // qualquer vendedor. Ver
+                        // docs-claude/business-rules/10a-assistencia-tecnica-devolucao-fornecedor.md.
+                        .requestMatchers("/api/assistencia-tecnica/**")
+                            .hasAnyRole("SAC", "LOGISTICA", "GERENTE", "ADMIN")
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();

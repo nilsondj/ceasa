@@ -1,8 +1,9 @@
 # gan-cadastros
 
-Reescrita em **Java (Spring Boot)** de sete módulos do sistema GAN (ERP legado em
+Reescrita em **Java (Spring Boot)** de oito módulos do sistema GAN (ERP legado em
 xHarbour/Harbour da Fast Shop S.A.): **Cadastros**, **Estoque**, **Trocas e Devoluções**,
-**Catálogo de Produtos**, **Vendas/PDV/Comissões**, **Financeiro** e **Preços/Frete/Parâmetros**.
+**Catálogo de Produtos**, **Vendas/PDV/Comissões**, **Financeiro**, **Preços/Frete/Parâmetros** e
+**Integrações Externas/RH/Diversos**.
 
 Pipeline seguido para cada módulo:
 
@@ -348,6 +349,53 @@ completa):
 - Rotação de letra-prefixo do código de cliente (`PLETRAP`/`PLETRAS`) e reaproveitamento de
   números de pedido (`pedido_vago`)
 
+## Módulo Integrações Externas/RH/Diversos
+
+Oitavo módulo do pipeline. Baseado em
+[`docs-claude/business-rules/10-integracoes-rh-diversos-indice.md`](../docs-claude/business-rules/10-integracoes-rh-diversos-indice.md)
+(+ 10a) — a Fase 2 descreve este como "o domínio mais heterogêneo": um agrupamento de sub-temas
+pequenos e independentes (Assistência Técnica/RMA, Controle de ICMS-ST/NFS-e, CRM/Normativos, RH).
+Esta primeira versão cobre só o núcleo da Assistência Técnica (10a) — a máquina de estados da
+ficha técnica (RMA) e seu motor único de log. Devolução ao fornecedor (`PDEVCOMP`), a ficha física
+WMS (`EFICHATR`), e os sub-temas 10b/10c/10d ficam fora, ver abaixo.
+
+**Implementado:**
+- `FichaTecnica` (EATEC/EATEC_R, unificadas numa única tabela com flag `arquivada`) e `LogFicha`
+  (EATEC_LOG) — máquina de estados com 11 valores de status e 25 códigos de evento
+- `GeraLogAtService` — motor único de transição de estado, equivalente a `GeraLogAT()`: **toda**
+  mudança de status desta reescrita passa por aqui, nunca escrita direto na ficha
+- `CriacaoFichaService` — criação com as duas validações centrais comuns a todos os pontos de
+  entrada do legado: duplicidade de série (ativa ou arquivada) e filtro anti-fraude de série
+  "fake" (`valida_char()`)
+- `TriagemService` — triagem/retriagem, preservando a nomenclatura enganosa documentada na Fase 2
+  (campos "sem sufixo" sempre têm a classificação mais recente) e a restrição de classe única para
+  fichas com doação SAC
+- `OrcamentoAtService` — lançamento e aprovação de orçamento de conserto
+- `ArquivamentoFichaService` — arquivamento e recuperação (`RecuperarFicha`/`volta_status_eatec`)
+- API REST: criação, consulta (com histórico completo de log), triagem, orçamento, arquivamento e
+  recuperação de ficha
+
+**Correção deliberada em relação ao legado (achado 🟡 da Fase 2, §7.2)**: o legado tem cinco
+caminhos de código independentes que arquivam uma ficha, e um deles (saída física da rua D via
+WMS, ramo Oracle) **não chama `GeraLogAt()`** — fichas fechadas por esse gatilho não deixam
+evento no log. Como esta reescrita centraliza toda escrita de log em `GeraLogAtService`, e
+`ArquivamentoFichaService#arquivar` é o único ponto de entrada para arquivar uma ficha (chamado
+igualmente por qualquer caminho), essa lacuna é estruturalmente impossível de reproduzir aqui.
+
+**Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
+completa):
+- Devolução de Compra ao Fornecedor (`PDEVCOMP`/`PDEVCOMPITENS`/`PDEVFICHAT`) — depende de cálculo
+  fiscal (ICMS/ICMS-ST/IPI/PIS/COFINS) não modelado nesta reescrita
+- Ficha de triagem física WMS (`EFICHATR`) e o vínculo automático produto+série↔ficha na saída da
+  rua D
+- Os caminhos de criação automática de ficha via checklist de troca (`ass_tec()`) que dependem do
+  módulo Trocas — herança de doação, cálculo de custo líquido de troca
+- Todos os sub-temas 10b (ICMS-ST/NFS-e/PIS-COFINS/consignação), 10c (CRM/Correios/Normativos) e
+  10d (RH — ponto eletrônico/pontos de vendedor)
+- Rotinas administrativas sem trilha de auditoria (`edita_serie_ficha()`, `deleta_ficha_aprov()`,
+  inserção manual livre em `EATEC_LOG`) — a Fase 2 marcou como achado de compliance, não como
+  comportamento a replicar
+
 ## Decisões de design que precisam de validação do time de negócio antes de produção
 
 1. **`StatusCadastro`** (`CreditoService`) — consolida os 4 mecanismos de bloqueio do legado
@@ -429,6 +477,19 @@ completa):
 22. **`SNOP`/`CALENDARIO` sem tela de manutenção portada** — a Fase 2 não encontrou nenhum ponto
     de gravação ativo para nenhuma das duas tabelas; confirmar se são povoadas via SQL direto/DBA
     ou por sistema externo antes de decidir se o sistema novo precisa de telas de cadastro.
+23. **Evento 16 (cancelamento de Devolução de Compra) nunca disparado** (`ArquivamentoFichaService`)
+    — no legado, cancelar a NF que fechou uma ficha técnica não a reabre automaticamente; a única
+    via é `recuperar()` manual. Replicado idêntico aqui; confirmar com o time de negócio se o
+    cancelamento de NF deveria reabrir a ficha automaticamente na reescrita.
+24. **Orçamento aprovado sem segregação de funções** (`OrcamentoAtService`) — qualquer usuário
+    pode aprovar, inclusive quem lançou; a Fase 2 marcou como ponto de validação (não bug
+    confirmado), então o comportamento do legado foi replicado sem gate. Decidir antes de
+    produção se isso precisa de alçada.
+25. **Filtro anti-fraude de série "fake" reimplementado por inferência** (`CriacaoFichaService`,
+    equivalente a `valida_char()`) — o código-fonte de `valida_char()` em si não foi lido pela
+    Fase 2 (só seus efeitos observados: rejeita `"12345"`, `"111111"`, `"AAAAA"`); a regra aqui
+    (todos os caracteres iguais, ou sequência numérica simples) é uma aproximação razoável, não
+    uma tradução linha a linha — confirmar contra o algoritmo real antes de produção.
 
 ## Como rodar
 
@@ -438,13 +499,14 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 208 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
-     Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros) compilam
-     sem erro.
-   - **Os 243 testes unitários passam de verdade** (24 de Cadastros + 17 de Estoque + 45 de
+   - **Todos os 226 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+     Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
+     Integrações Externas/RH/Diversos) compilam sem erro.
+   - **Os 272 testes unitários passam de verdade** (24 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
-     Financeiro + 43 de Preços/Frete/Parâmetros) — não só compilam. Rodados via JUnit Platform
-     Launcher (a mesma abordagem usada nas sessões anteriores deste projeto, na ausência de `mvn`).
+     Financeiro + 43 de Preços/Frete/Parâmetros + 29 de Integrações Externas/RH/Diversos) — não só
+     compilam. Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões
+     anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
      - `Set.of(...).contains(null)` lança `NullPointerException` em Java moderno (diferente de
        um `HashSet`) — `RegraElegibilidadeService` (Trocas) chamava isso diretamente com
@@ -481,15 +543,15 @@ desenvolvimento/CI.)
 
 ## Próximos passos sugeridos
 
-1. Resolver as 22 decisões de design listadas acima com o time de negócio.
+1. Resolver as 25 decisões de design listadas acima com o time de negócio.
 2. Escrever testes de integração com `ApplicationContext`/`@DataJpaTest` — hoje só há testes
    unitários puros (rápidos, mas não cobrem Flyway/mapeamento JPA real).
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
    (`gan-web`?), já que o projeto cresceu além do módulo Cadastros — adiado para não causar
    churn desnecessário enquanto o projeto ainda está em fase de prova de conceito.
 4. Próximo módulo candidato: ver `docs-claude/business-rules/` (Fiscal Saída — maior risco,
-   recomendado por último — ou Integrações RH/Diversos, ou os sub-temas restantes de Preços/
-   Frete/Parâmetros: Tabela de Preço/Celular 08b, Frete/Agendamento 08c).
+   recomendado por último — ou os sub-temas restantes: Devolução ao Fornecedor/ICMS-ST/CRM/RH
+   (10b-10d), ou Preços/Frete/Parâmetros 08b/08c).
 5. Específico do módulo Trocas: implementar a emissão fiscal real da NF de devolução/entrada
    quando o módulo Fiscal Saída existir, e revisitar as exceções por categoria/marca
    deliberadamente deixadas de fora desta primeira versão.
@@ -511,3 +573,8 @@ desenvolvimento/CI.)
    `revetb.prg`/Catálogo, `edifat.prg`/Financeiro, `rtabelaE`/Preços). Antes de usar `CfopService`
    com dados reais, popular `SufixoCfop` a partir da tabela `_RNOP`/dados de produção e confirmar
    com o time fiscal a decisão já tomada aqui sobre o bug `[C3]` (ver decisão de design 20).
+10. Específico do módulo Integrações/RH/Diversos: antes de portar devolução ao fornecedor (dentro
+    de 10a) ou qualquer sub-tema de 10b-10d, confirmar o algoritmo real de `valida_char()` (decisão
+    de design 25) e decidir se o evento 16/reabertura automática de ficha (decisão 23) deve ser
+    corrigido — ambos os achados foram replicados como no legado, não corrigidos, por serem pontos
+    de negócio e não bugs técnicos confirmados.
