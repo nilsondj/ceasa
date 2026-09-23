@@ -353,11 +353,12 @@ completa):
 
 Oitavo módulo do pipeline. Baseado em
 [`docs-claude/business-rules/10-integracoes-rh-diversos-indice.md`](../docs-claude/business-rules/10-integracoes-rh-diversos-indice.md)
-(+ 10a) — a Fase 2 descreve este como "o domínio mais heterogêneo": um agrupamento de sub-temas
-pequenos e independentes (Assistência Técnica/RMA, Controle de ICMS-ST/NFS-e, CRM/Normativos, RH).
-Esta primeira versão cobre só o núcleo da Assistência Técnica (10a) — a máquina de estados da
-ficha técnica (RMA) e seu motor único de log. Devolução ao fornecedor (`PDEVCOMP`), a ficha física
-WMS (`EFICHATR`), e os sub-temas 10b/10c/10d ficam fora, ver abaixo.
+(+ 10a, 10b) — a Fase 2 descreve este como "o domínio mais heterogêneo": um agrupamento de
+sub-temas pequenos e independentes (Assistência Técnica/RMA, Controle de ICMS-ST/NFS-e/PIS-COFINS/
+Consignação, CRM/Normativos, RH). Esta versão cobre o núcleo da Assistência Técnica (10a — máquina
+de estados da ficha técnica) e a cascata de PIS/COFINS na entrada (10b, sub-tema `PISCOENT`).
+Devolução ao fornecedor, a ficha física WMS, `STCONTROLE`/`NFEIMPORTA`/`ETERCMOV` (demais partes de
+10b) e os sub-temas 10c/10d ficam fora, ver abaixo.
 
 **Implementado:**
 - `FichaTecnica` (EATEC/EATEC_R, unificadas numa única tabela com flag `arquivada`) e `LogFicha`
@@ -374,6 +375,11 @@ WMS (`EFICHATR`), e os sub-temas 10b/10c/10d ficam fora, ver abaixo.
 - `ArquivamentoFichaService` — arquivamento e recuperação (`RecuperarFicha`/`volta_status_eatec`)
 - API REST: criação, consulta (com histórico completo de log), triagem, orçamento, arquivamento e
   recuperação de ficha
+- `PisCofinsEntradaService` — cascata de 8 níveis de fallback (exato vs. curinga `"TT"` para
+  linha/produto/tipo de movimento, CFOP e Suframa sempre exatos) para determinar CST/alíquota de
+  PIS/COFINS na entrada, equivalente a `RetCST_PIS_COFINS_Entradas()`, incluindo a reclassificação
+  pós-cascata para devolução em filiais Bloco K
+- API REST: determinação de PIS/COFINS, cadastro de regra `PISCOENT`
 
 **Correção deliberada em relação ao legado (achado 🟡 da Fase 2, §7.2)**: o legado tem cinco
 caminhos de código independentes que arquivam uma ficha, e um deles (saída física da rua D via
@@ -390,8 +396,12 @@ completa):
   rua D
 - Os caminhos de criação automática de ficha via checklist de troca (`ass_tec()`) que dependem do
   módulo Trocas — herança de doação, cálculo de custo líquido de troca
-- Todos os sub-temas 10b (ICMS-ST/NFS-e/PIS-COFINS/consignação), 10c (CRM/Correios/Normativos) e
-  10d (RH — ponto eletrônico/pontos de vendedor)
+- Dentro de 10b: `STCONTROLE` (controle de recolhimento de ICMS-ST — ciclo manual via relatório,
+  sem estado "pendente" explícito), `NFEIMPORTA` (importação de retorno de RPS/NFS-e por
+  prefeitura, com cancelamento automático de nota disparado pelo próprio arquivo) e `ETERCMOV`
+  (estoque de terceiros/consignação — job batch de reconciliação com um bug suspeito de cálculo em
+  ambiente Oracle, achado 🔴 não confirmado)
+- Sub-temas 10c (CRM/Correios/Normativos) e 10d (RH — ponto eletrônico/pontos de vendedor)
 - Rotinas administrativas sem trilha de auditoria (`edita_serie_ficha()`, `deleta_ficha_aprov()`,
   inserção manual livre em `EATEC_LOG`) — a Fase 2 marcou como achado de compliance, não como
   comportamento a replicar
@@ -490,6 +500,14 @@ completa):
     Fase 2 (só seus efeitos observados: rejeita `"12345"`, `"111111"`, `"AAAAA"`); a regra aqui
     (todos os caracteres iguais, ou sequência numérica simples) é uma aproximação razoável, não
     uma tradução linha a linha — confirmar contra o algoritmo real antes de produção.
+26. **Tabela `PISCOENT` vazia** (`PisCofinsEntradaService`) — assim como `SufixoCfop`, esta
+    reescrita não vem com os dados reais de produção; precisa ser populada a partir da tabela
+    legado antes de qualquer uso real.
+27. **Ordem da cascata de `PISCOENT` dentro do mesmo nível de especificidade** — preservada
+    caractere por caractere em relação ao legado (LINHA+PROD antes de LINHA+TIPOMOV antes de
+    PROD+TIPOMOV, no nível de 2 exatos), embora a Fase 2 confirme que isso não afeta o resultado
+    hoje (cada combinação é uma busca por chave exata distinta). Documentar com o time fiscal caso
+    a tabela um dia venha a ter entradas ambíguas.
 
 ## Como rodar
 
@@ -499,12 +517,12 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 226 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 234 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos) compilam sem erro.
-   - **Os 272 testes unitários passam de verdade** (24 de Cadastros + 17 de Estoque + 45 de
+   - **Os 281 testes unitários passam de verdade** (24 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
-     Financeiro + 43 de Preços/Frete/Parâmetros + 29 de Integrações Externas/RH/Diversos) — não só
+     Financeiro + 43 de Preços/Frete/Parâmetros + 38 de Integrações Externas/RH/Diversos) — não só
      compilam. Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões
      anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
@@ -543,15 +561,15 @@ desenvolvimento/CI.)
 
 ## Próximos passos sugeridos
 
-1. Resolver as 25 decisões de design listadas acima com o time de negócio.
+1. Resolver as 27 decisões de design listadas acima com o time de negócio.
 2. Escrever testes de integração com `ApplicationContext`/`@DataJpaTest` — hoje só há testes
    unitários puros (rápidos, mas não cobrem Flyway/mapeamento JPA real).
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
    (`gan-web`?), já que o projeto cresceu além do módulo Cadastros — adiado para não causar
    churn desnecessário enquanto o projeto ainda está em fase de prova de conceito.
 4. Próximo módulo candidato: ver `docs-claude/business-rules/` (Fiscal Saída — maior risco,
-   recomendado por último — ou os sub-temas restantes: Devolução ao Fornecedor/ICMS-ST/CRM/RH
-   (10b-10d), ou Preços/Frete/Parâmetros 08b/08c).
+   recomendado por último — ou os sub-temas restantes: `STCONTROLE`/`NFEIMPORTA`/`ETERCMOV`
+   (resto de 10b), CRM/RH (10c-10d), ou Preços/Frete/Parâmetros 08b/08c).
 5. Específico do módulo Trocas: implementar a emissão fiscal real da NF de devolução/entrada
    quando o módulo Fiscal Saída existir, e revisitar as exceções por categoria/marca
    deliberadamente deixadas de fora desta primeira versão.
@@ -574,7 +592,8 @@ desenvolvimento/CI.)
    com dados reais, popular `SufixoCfop` a partir da tabela `_RNOP`/dados de produção e confirmar
    com o time fiscal a decisão já tomada aqui sobre o bug `[C3]` (ver decisão de design 20).
 10. Específico do módulo Integrações/RH/Diversos: antes de portar devolução ao fornecedor (dentro
-    de 10a) ou qualquer sub-tema de 10b-10d, confirmar o algoritmo real de `valida_char()` (decisão
-    de design 25) e decidir se o evento 16/reabertura automática de ficha (decisão 23) deve ser
+    de 10a) ou o restante de 10b-10d, confirmar o algoritmo real de `valida_char()` (decisão de
+    design 25) e decidir se o evento 16/reabertura automática de ficha (decisão 23) deve ser
     corrigido — ambos os achados foram replicados como no legado, não corrigidos, por serem pontos
-    de negócio e não bugs técnicos confirmados.
+    de negócio e não bugs técnicos confirmados. Popular `RegraPiscoent` com os dados reais de
+    `PISCOENT` (decisão 26) antes de usar `PisCofinsEntradaService` em produção.

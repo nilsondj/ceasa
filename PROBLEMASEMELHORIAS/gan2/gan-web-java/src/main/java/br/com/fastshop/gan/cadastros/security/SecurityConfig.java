@@ -87,6 +87,9 @@ public class SecurityConfig {
                         // docs-claude/business-rules/10a-assistencia-tecnica-devolucao-fornecedor.md.
                         .requestMatchers("/api/assistencia-tecnica/**")
                             .hasAnyRole("SAC", "LOGISTICA", "GERENTE", "ADMIN")
+                        // Parametrização fiscal de PIS/COFINS na entrada — mesmo nível de
+                        // sensibilidade de /api/parametros/**.
+                        .requestMatchers("/api/fiscal-entrada/**").hasAnyRole("GERENTE", "ADMIN")
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();
