@@ -77,6 +77,11 @@ public class SecurityConfig {
                         // docs-claude/business-rules/07a-contas-receber-liberacao-credito.md.
                         .requestMatchers("/api/financeiro/**")
                             .hasAnyRole("FINANCEIRO", "GERENTE", "ADMIN")
+                        // Parâmetros de filial e geração de numeração fiscal são configuração de
+                        // infraestrutura sensível — no legado, restrito a TI (_desenv/_suporte),
+                        // nunca a qualquer usuário de cadastro/venda. Ver
+                        // docs-claude/business-rules/08a-parametros-sparamto.md.
+                        .requestMatchers("/api/parametros/**").hasRole("ADMIN")
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();

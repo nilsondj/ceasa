@@ -1,8 +1,8 @@
 # gan-cadastros
 
-Reescrita em **Java (Spring Boot)** de seis módulos do sistema GAN (ERP legado em
+Reescrita em **Java (Spring Boot)** de sete módulos do sistema GAN (ERP legado em
 xHarbour/Harbour da Fast Shop S.A.): **Cadastros**, **Estoque**, **Trocas e Devoluções**,
-**Catálogo de Produtos**, **Vendas/PDV/Comissões** e **Financeiro**.
+**Catálogo de Produtos**, **Vendas/PDV/Comissões**, **Financeiro** e **Preços/Frete/Parâmetros**.
 
 Pipeline seguido para cada módulo:
 
@@ -280,6 +280,48 @@ completa):
 - Integração VTEX (Gift Card) e envio de e-mail de notificação da liberação — efeitos colaterais de
   infraestrutura/integração, não regra de negócio central
 
+## Módulo Preços/Frete/Parâmetros
+
+Sétimo módulo do pipeline. Baseado em
+[`docs-claude/business-rules/08-precos-frete-parametros-indice.md`](../docs-claude/business-rules/08-precos-frete-parametros-indice.md)
+(+ 08a) — mesmo princípio de **profundidade sobre amplitude**: esta primeira versão cobre só
+Parâmetros Centrais do Sistema (sub-tema 08a), especificamente o gerador de identificadores e a
+rotação de série fiscal. Tabela de preço/celular (08b), cálculo de frete/agendamento (08c) e
+natureza de operação/calendário (08d) ficam fora, ver abaixo.
+
+**Implementado:**
+- `ParametroFilial` (SPARAMTO, escopo mínimo) e `ContadorSequencia` (simula uma {@code SEQUENCE}
+  Oracle por tipo+filial)
+- `ConsultaIdService` — leitura somente-leitura do contador atual, equivalente a `ConsultaId()`
+  — **nunca** incrementa
+- `GeradorIdService` — gera e reserva o próximo identificador, equivalente a `PegaId()`,
+  respeitando a mesma régua de feature-flag (`_SEQUENCES_INATIVAS`) que decide, por tipo de
+  documento, entre o mecanismo novo (sequence) e o antigo (campo de `SPARAMTO` com lock)
+- `RotacaoSerieService` — rotação automática de série fiscal ao esgotar o contador, equivalente a
+  `GetNewSerie()`
+- API REST: consulta/geração de ID, cálculo de próxima série, cadastro mínimo de parâmetro de
+  filial
+
+**Correções deliberadas em relação ao legado:**
+- O caminho legado usava `RLock()` num laço de espera indefinida, sem timeout (achado 🔴 da
+  Fase 2). Aqui o lock pessimista via JPA usa o timeout padrão do banco/driver.
+- `NFS2` não tinha, no legado, **nenhuma** proteção contra estouro do contador ("incremento
+  simples, sem rollover" — achado explícito da Fase 2, candidato a corrupção de dado). Esta
+  reescrita aplica a mesma proteção de reinício em 1 já usada por `NFSERVICO`/`NFCE`.
+
+**Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
+completa):
+- Tabela de preço/celular (08b — inclui outro achado 🔴 de aprovação automática sem alçada,
+  `rtabelaE`), cálculo de frete/agendamento (08c) e natureza de operação/calendário/CFOP (08d —
+  inclui o achado 🔴 do bug de CFOP conhecido e nunca corrigido em produção, `Retorna_CfOP_New`)
+- `congela.prg` (travamento de spool de impressão de NF) — a Fase 2 confirmou que a rotina está
+  **desativada em produção** (código morto: `Myalert("Rotina Desativada"); break` logo na
+  segunda linha executável) — não há comportamento ativo para portar
+- Pool `FREMCONT` (números de documento interno reservados para filiais CD) — overflow de
+  `DOCINT` sempre aborta aqui, independentemente da filial
+- Rotação de letra-prefixo do código de cliente (`PLETRAP`/`PLETRAS`) e reaproveitamento de
+  números de pedido (`pedido_vago`)
+
 ## Decisões de design que precisam de validação do time de negócio antes de produção
 
 1. **`StatusCadastro`** (`CreditoService`) — consolida os 4 mecanismos de bloqueio do legado
@@ -341,6 +383,16 @@ completa):
     já usado em `01a-cliente-fornecedor-credito.md` para "bloqueado financeiro" e aqui para "baixa
     automática de estorno PIX", replicado idêntico ao legado; considerar separar em campos/enums
     distintos antes de produção (mesmo achado já registrado para `RUSERBX`/`RSTATUS` na Fase 2).
+17. **Proteção de overflow adicionada a `NFS2`** (`GeradorIdService`) — o legado não tinha
+    nenhuma; esta reescrita adiciona o mesmo reinício em 1 já usado por `NFSERVICO`/`NFCE`.
+    Confirmar com o time fiscal se reiniciar o contador é aceitável ou se `NFS2` precisa da mesma
+    rotação de série que `NOTAFISCAL` tem.
+18. **`_SEQUENCES_INATIVAS` assumida vazia em produção** — o gerador de IDs suporta os dois
+    caminhos (sequence/legado), mas o comportamento esperado em produção não foi confirmado pela
+    Fase 2. Consultar o valor real dessa régua antes de assumir que o caminho legado é só teórico.
+19. **Pool `FREMCONT` não portado** (`GeradorIdService`) — overflow de `DOCINT` sempre aborta
+    aqui; filiais CD (63/Caj3) que no legado consomem de um pool de números reservados
+    precisarão desse mecanismo antes de produção, se ainda for necessário.
 
 ## Como rodar
 
@@ -350,12 +402,13 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 170 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
-     Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro) compilam sem erro.
-   - **Os 200 testes unitários passam de verdade** (24 de Cadastros + 17 de Estoque + 45 de
+   - **Todos os 184 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+     Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros) compilam
+     sem erro.
+   - **Os 219 testes unitários passam de verdade** (24 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
-     Financeiro) — não só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem usada
-     nas sessões anteriores deste projeto, na ausência de `mvn`).
+     Financeiro + 19 de Preços/Frete/Parâmetros) — não só compilam. Rodados via JUnit Platform
+     Launcher (a mesma abordagem usada nas sessões anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
      - `Set.of(...).contains(null)` lança `NullPointerException` em Java moderno (diferente de
        um `HashSet`) — `RegraElegibilidadeService` (Trocas) chamava isso diretamente com
@@ -392,14 +445,16 @@ desenvolvimento/CI.)
 
 ## Próximos passos sugeridos
 
-1. Resolver as 16 decisões de design listadas acima com o time de negócio.
+1. Resolver as 19 decisões de design listadas acima com o time de negócio.
 2. Escrever testes de integração com `ApplicationContext`/`@DataJpaTest` — hoje só há testes
    unitários puros (rápidos, mas não cobrem Flyway/mapeamento JPA real).
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
    (`gan-web`?), já que o projeto cresceu além do módulo Cadastros — adiado para não causar
    churn desnecessário enquanto o projeto ainda está em fase de prova de conceito.
 4. Próximo módulo candidato: ver `docs-claude/business-rules/` (Fiscal Saída — maior risco,
-   recomendado por último — ou Preços/Frete/Parâmetros, ou Integrações RH/Diversos).
+   recomendado por último — ou Integrações RH/Diversos, ou os demais sub-temas de Preços/Frete/
+   Parâmetros: Tabela de Preço/Celular 08b, Frete/Agendamento 08c, Natureza de Operação/
+   Calendário/CFOP 08d).
 5. Específico do módulo Trocas: implementar a emissão fiscal real da NF de devolução/entrada
    quando o módulo Fiscal Saída existir, e revisitar as exceções por categoria/marca
    deliberadamente deixadas de fora desta primeira versão.
@@ -415,3 +470,10 @@ desenvolvimento/CI.)
    estrutura completa de `BOL_REGISTRO` (não documentada na Fase 1, reconstruída por uso no
    código) e decidir o redesenho de status de boleto (`RETBOLBRAD.STATUS='C'` significa sucesso E
    erro terminal, indistinguíveis sem olhar outro campo).
+9. Específico do módulo Preços/Frete/Parâmetros: antes de expandir para Tabela de Preço (08b),
+   fazer a varredura dedicada — já recomendada nos módulos Catálogo/Financeiro/Preços — por todos
+   os pontos de "aprovação automática sem gate humano" (agora 3 casos confirmados:
+   `revetb.prg`/Catálogo, `edifat.prg`/Financeiro, `rtabelaE`/Preços). Antes de portar Natureza de
+   Operação (08d), levar ao time fiscal o bug `[C3]` de `Retorna_CfOP()` (substituição tributária
+   não considerada em devolução `"R2"`) — a versão corrigida existe no código-fonte mas nunca é
+   chamada.
