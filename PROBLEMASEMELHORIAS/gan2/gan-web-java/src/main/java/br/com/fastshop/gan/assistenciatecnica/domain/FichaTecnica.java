@@ -103,6 +103,10 @@ public class FichaTecnica {
     @Column(name = "data_destino")
     private LocalDateTime dataDestino;
 
+    /** {@code EATEC.ADEF4} — texto de defeito; usado por {@code FechamentoPedidoDevolucaoCompraService} (10a §9.3). */
+    @Column(name = "texto_defeito", length = 200)
+    private String textoDefeito;
+
     @Version
     private Long versao;
 }

@@ -52,4 +52,13 @@ public enum EventoFicha {
     public String getDescricao() {
         return descricao;
     }
+
+    public static EventoFicha porCodigoLegado(int codigoLegado) {
+        for (EventoFicha evento : values()) {
+            if (evento.codigoLegado == codigoLegado) {
+                return evento;
+            }
+        }
+        throw new IllegalArgumentException("Codigo de evento de ficha tecnica desconhecido: " + codigoLegado);
+    }
 }

@@ -488,7 +488,10 @@ Clube), o controle de ponto eletrônico/TAC (10d, `RHPONTO`/`RHLIBTAC`, fechando
 10d) e o restante de 10c: cadastro/resolução de fabricante (`EFABRIC`), validação de operadora e
 markdown de comissão de celular (`FOPECEL`), reserva/cancelamento de objeto postal (`FCORREIO`) e
 contagem de ocorrências de arquivo EDI-Frete (`CTRLARQM`/`CTRLARQD`) — **fechando por completo o
-sub-tema 10c**. Devolução ao fornecedor e a ficha física WMS ficam fora, ver abaixo.
+sub-tema 10c** — e o ciclo de vida de Devolução de Compra ao Fornecedor (10a, `PDEVCOMP`/
+`PDEVCOMPITENS`/`PDEVFICHAT`: criação do pedido, reserva técnica de estoque nunca liberada por
+expiração de tempo, fechamento com arquivamento da(s) ficha(s) vinculada(s)). A ficha física WMS
+fica fora, ver abaixo.
 
 **Implementado:**
 - `FichaTecnica` (EATEC/EATEC_R, unificadas numa única tabela com flag `arquivada`) e `LogFicha`
@@ -505,6 +508,16 @@ sub-tema 10c**. Devolução ao fornecedor e a ficha física WMS ficam fora, ver 
 - `ArquivamentoFichaService` — arquivamento e recuperação (`RecuperarFicha`/`volta_status_eatec`)
 - API REST: criação, consulta (com histórico completo de log), triagem, orçamento, arquivamento e
   recuperação de ficha
+- `CriacaoPedidoDevolucaoCompraService` — cabeçalho e itens de `PDEVCOMP`/`PDEVCOMPITENS`,
+  equivalente ao ramo `lPed_dev_compra` de `emiss_nfcompl()`, recebendo os valores fiscais já
+  calculados por quem chama (ver decisão de design abaixo)
+- `ReservaTecnicaDevolucaoCompraService` — reserva de estoque `"PDC_"+pedido` que nunca expira por
+  tempo, só quando o `PDEVCOMP` correspondente deixa de existir, equivalente à exceção de
+  `res_tecn.prg:433-444,549-560`
+- `FechamentoPedidoDevolucaoCompraService` — conversão do pedido em NF final e arquivamento da(s)
+  ficha(s) vinculada(s) (via o antigo `SFICHATEC` único ou via `PDEVFICHAT`, com a mesma
+  precedência do legado), equivalente a `Detalhes_Pedido_devolucao_compras()`
+- API REST: criação de pedido, vínculo de ficha técnica, fechamento
 - `PisCofinsEntradaService` — cascata de 8 níveis de fallback (exato vs. curinga `"TT"` para
   linha/produto/tipo de movimento, CFOP e Suframa sempre exatos) para determinar CST/alíquota de
   PIS/COFINS na entrada, equivalente a `RetCST_PIS_COFINS_Entradas()`, incluindo a reclassificação
@@ -656,6 +669,22 @@ comissão pós-pago (`Round(FOPECEL->fmrgpos/100, 4)`) está duplicado literalme
 independentes de `lib_m1.prg` — um risco de inconsistência confirmado pela Fase 2 caso a regra
 precise mudar. Consolidado num único método, `calcularMarkdownPosPago`.
 
+**Decisão de design em `PedidoDevolucaoCompra` (10a)**: o motor de cálculo fiscal
+(ICMS/ICMS-ST/IPI/PIS/COFINS) embutido na função monolítica `emiss_nfcompl()` (~4150 linhas,
+dezenas de tipos de documento) não é modelado nesta reescrita — mesma razão pela qual Fiscal Saída
+foi integralmente adiada (ver README geral). Em vez de bloquear todo o fluxo de Devolução de
+Compra por causa disso, os valores fiscais são recebidos já calculados
+(`ContextoFiscalDevolucaoCompra`), tornando o ciclo de vida do pedido (criação, reserva técnica,
+fechamento/arquivamento de ficha) portável de forma independente do cálculo fiscal em si.
+
+**Correção estrutural deliberada em `ReservaTecnicaDevolucaoCompraService` (10a)**: o motor
+genérico de reservas (`ReservaEstoqueService`, módulo Estoque) já simplifica as ~10 regras de
+expiração do legado para uma única política configurável por tempo — mas essa política nunca
+deveria valer para a reserva técnica de um PDC, que no legado **nunca** expira por tempo, só é
+liberada quando o `PDEVCOMP` correspondente deixa de existir (`res_tecn.prg`, comentário
+`"Nunca derrubar a reserva tecnica de um PDC"`). Este serviço nunca aciona a liberação por
+expiração genérica para reservas `"PDC_"` — usa `liberarSemPedidoCorrespondente()` no lugar.
+
 **Correção estrutural deliberada em `OcorrenciaArquivoFrete` (10c, `CTRLARQD`)**: o legado grava o
 detalhe da ocorrência (`DETALHE`) como uma string posicional decodificada por substring toda vez
 que é lida — fonte clássica de bug silencioso se o layout mudar. Esta reescrita grava os campos já
@@ -665,8 +694,11 @@ mecanismo de contorno.
 
 **Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
 completa):
-- Devolução de Compra ao Fornecedor (`PDEVCOMP`/`PDEVCOMPITENS`/`PDEVFICHAT`) — depende de cálculo
-  fiscal (ICMS/ICMS-ST/IPI/PIS/COFINS) não modelado nesta reescrita
+- Dentro de Devolução de Compra ao Fornecedor: o motor de cálculo fiscal de `emiss_nfcompl()` em
+  si (ver decisão de design acima); a alimentação da tabela de relatório `FDEVFOR` a partir de
+  `PDEVFOR` (relatório pré-calculado, já fora do escopo do próprio levantamento da Fase 2); e
+  `imprime_pdc.prg`/`ajusta_nfe_tz.prg` (impressão do PDC e ajuste de timezone/dados fiscais, não
+  lidos em profundidade pela Fase 2)
 - Ficha de triagem física WMS (`EFICHATR`) e o vínculo automático produto+série↔ficha na saída da
   rua D
 - Os caminhos de criação automática de ficha via checklist de troca (`ass_tec()`) que dependem do
@@ -1116,6 +1148,16 @@ completa):
     extrair para configuração (qualquer nova tabela espelho hoje exige alteração de código-fonte
     em pelo menos dois arquivos do legado); esta reescrita replicou a lista como constante, sem
     migrá-la para régua/tabela de configuração — considerar essa extração antes de produção.
+60. **Truncamento do texto de defeito para 36 caracteres não confirmado como bug** (10a,
+    `FechamentoPedidoDevolucaoCompraService`) — `padr(ADEF4,36)` corta a observação de triagem
+    original antes do append do tipo/número da NF final; a Fase 2 nota o risco de corte silencioso
+    de observações mais longas mas não confirma se é comportamento intencional. Replicado
+    literalmente, sem aumentar o limite por suposição.
+61. **`PDEVCOMP->SFICHATEC` mantido só para replicar a precedência de fechamento** (10a,
+    `FechamentoPedidoDevolucaoCompraService`) — a Fase 2 confirma que esse campo é código morto
+    desde 2012 (substituído por `PDEVFICHAT`); modelado aqui apenas para que a ordem de checagem
+    do §9.3 (SFICHATEC antes de PDEVFICHAT) fique testável, não porque se espere que pedidos novos
+    o usem. Confirmar com o DBA se ainda existem linhas históricas antes de eventualmente remover.
 
 ## Como rodar
 
@@ -1125,12 +1167,12 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 460 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 474 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento) compilam sem erro.
-   - **Os 586 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+   - **Os 599 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
-     Financeiro + 158 de Preços/Frete/Parâmetros + 166 de Integrações Externas/RH/Diversos + 55 de
+     Financeiro + 158 de Preços/Frete/Parâmetros + 179 de Integrações Externas/RH/Diversos + 55 de
      Lista de Casamento) — não só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem
      usada nas sessões anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
