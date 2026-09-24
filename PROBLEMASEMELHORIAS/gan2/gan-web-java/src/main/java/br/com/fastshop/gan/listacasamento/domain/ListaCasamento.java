@@ -64,6 +64,10 @@ public class ListaCasamento {
     @Column(name = "conta_credito", length = 40)
     private String contaCredito;
 
+    /** {@code NCODSITE} — código da lista no site, usado por {@code CapturaAfService} (11b) para localizar o item via {@code NCODSITE+NCOD+NSEQ}. */
+    @Column(name = "codigo_site", length = 20)
+    private String codigoSite;
+
     @Column(name = "cep_entrega", length = 9)
     private String cepEntrega;
 }

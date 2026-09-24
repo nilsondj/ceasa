@@ -686,11 +686,11 @@ completa):
 
 Nono e último módulo do pipeline. Baseado em
 [`docs-claude/business-rules/11-lista-casamento-indice.md`](../docs-claude/business-rules/11-lista-casamento-indice.md)
-(+ 11a, 11c) — com este módulo, os 12 de 12 domínios de dados mapeados na Fase 1 têm alguma
+(+ 11a, 11b, 11c) — com este módulo, os 12 de 12 domínios de dados mapeados na Fase 1 têm alguma
 cobertura de Fase 3. Esta versão cobre o núcleo do ciclo de vida (11a: cadastro de lista,
-autorização de faturamento de item, bloqueio/desbloqueio) e o workflow de aprovação da Ficha de
-Homologação de Produto e a resolução de Código de Barras (11c). Integração com o site/fila de
-status (11b) fica fora, ver abaixo.
+autorização de faturamento de item, bloqueio/desbloqueio), a fila outbox de status de AF e o fluxo
+inverso de captura do site (11b), e o workflow de aprovação da Ficha de Homologação de Produto e a
+resolução de Código de Barras (11c).
 
 **Implementado (11a — Ciclo de Vida):**
 - `ListaCasamento`/`ItemListaCasamento` (`LSTCOBS`/`LSTCASAM`) — cabeçalho e item, com `NTAB="LC"`
@@ -719,6 +719,27 @@ status (11b) fica fora, ver abaixo.
   contexto da aplicação sem um bean real
 - API REST: validação de cadastro de lista, validação/efetivação/cancelamento de AF, validação de
   devolução
+
+**Implementado (11b — Integração com o Site: Fila LSTSTATUS e Fluxo CapturaAF):**
+- `RegistroStatusAf`/`StatusEventoAf` (`LSTSTATUS`) — os 9 códigos de status encontrados em
+  `GravaStatusAF()` (`"1"` a `"11"`), replicados sem omitir nenhum apesar de a própria Fase 2
+  apontar 4 deles como candidatos a descarte desde 2019 (ver decisão de design abaixo)
+- `GravaStatusAfService` — equivalente a `GravaStatusAF()`: grava o evento a partir do item/lista
+  recebidos explicitamente por parâmetro, eliminando por construção o anti-padrão do legado de ler
+  um alias "posicionado" sem validação
+- `EnvioStatusAfService` — equivalente a `GeraStatusAF()`: drena a fila chamando
+  `SiteAfWebServiceClient` (porta sem implementação, ver abaixo); só marca `enviado=true` após
+  confirmação real de sucesso (correção deliberada, ver abaixo)
+- `ExpurgoStatusAfService` — expurgo por idade que só atinge registros já enviados (correção
+  deliberada, ver abaixo)
+- `CapturaAfService` — equivalente aos passos 4-5 de `CapturaAF()`: replica literalmente a ordem
+  das três condições de bloqueio (nota devolvida > remessa ativa > falta de estoque), a última
+  forçando `cOrigem="E"` (cancelamento pelos noivos) independente da origem original da solicitação
+- `SiteAfWebServiceClient`/`VerificacaoEstoqueAfClient` — portas para o envio SOAP
+  (`SendWebService()`) e para `Verifica_estoque_AF()`; **sem implementação nesta versão**
+  (endpoint hardcoded no legado e resolução de estoque cross-CD fora do código lido pela Fase 2),
+  recebidas por parâmetro como `GestaoCreditosClient`
+- API REST: consulta de pendentes da fila, registro manual de evento de status
 
 **Implementado (11c — Ficha de Homologação de Produto e Código de Barras):**
 - `AprovacaoFichaHomologacaoService` — as quatro aprovações (Comercial/Cadastro/Financeira/
@@ -753,6 +774,17 @@ status (11b) fica fora, ver abaixo.
   de checksum documentado no próprio comentário do autor ("a funcao DIGEAN esta errada!"), tanto
   para gerar quanto para validar o EAN interno — nunca `digean2()`, a versão corrigida que existe
   ao lado. Esta reescrita nunca replica `digean()`.
+- `RegistroStatusAf#enviado` (11b) só é marcado `true` após confirmação real de sucesso do envio —
+  o legado marca `ENVIADO='S'` incondicionalmente (achado 🔴 da Fase 2, §2.4), mesmo em falha de
+  rede/timeout, descartando o retorno de `GeraXML()`.
+- `EnvioStatusAfService` (11b) implementa retry real dentro da própria fila
+  (`tentativasEnvio`/`dataUltimaTentativa`) — o legado delega retry a `pend_gan`, mas esse
+  mecanismo é explicitamente desativado para este tipo de XML (`"AUTO_FAT"`) por
+  `monitorlc.prg:1427-1432`, que descarta as pendências em vez de reprocessá-las (achado 🔴 da Fase
+  2, §2.5).
+- `ExpurgoStatusAfService` (11b) só expurga por idade registros já enviados — o legado apaga por
+  idade independentemente do status de envio (achado 🔴 da Fase 2, §2.6), perdendo eventos falhos
+  silenciosamente em até 30 dias.
 
 **Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
 completa):
@@ -767,9 +799,14 @@ completa):
   módulos); o acoplamento de `HLOGAP_F` (parsing de data por posição de caractere) com a geração
   de SPED/SAFX; a coleta física de EAN via tela interativa (`ean_coleta.prg`) e a exportação para
   o sistema de inventário (`cadean.prg`)
-- Integração com o site e fila de status (`LSTSTATUS`, 11b) — inclui o achado 🔴 da Fase 2 de que
-  `GeraStatusAF()` marca "enviado" mesmo quando o envio falha, e o retry foi desativado de
-  propósito; corrigir essa lacuna exigiria a fila de mensageria real, não modelada aqui
+- Dentro de 11b: o vínculo de Serviço Vendido (`FRSERV`) a uma Lista de Casamento via `GTAB="LC"`
+  (§4 da Fase 2) — pertence a um domínio de venda de serviços no PDV (garantia estendida, seguro,
+  POSA) que nenhum módulo desta reescrita modela ainda, não só a Lista de Casamento; modelar
+  `FRSERV` completo aqui seria escopo de um módulo próprio, não uma extensão pontual. Também fora:
+  o endpoint SOAP real (host/porta/credenciais hardcoded no legado, sem tabela de parâmetros) e a
+  resolução de disponibilidade cross-CD de `Verifica_estoque_AF()` — ambos exigem uma implementação
+  real das portas `SiteAfWebServiceClient`/`VerificacaoEstoqueAfClient`, fora do código lido pela
+  Fase 2
 - `encerralst()` (rotina de encerramento manual) — a Fase 2 confirma que a função não tem chamador
   localizável **e** contém um bug de SQL (nome de coluna errado, contagem de parâmetros
   incompatível, parêntese não fechado); não portado, conforme a própria recomendação da Fase 2 de
@@ -1007,6 +1044,19 @@ completa):
     11c) — replicada como paralela (qualquer aprovador autorizado pode agir a qualquer momento),
     igual ao legado; confirmar com Cadastro/Fiscal se a ordem "Comercial → Financeiro → Cadastro →
     Contábil" deveria ser imposta antes de produção.
+53. **`RegistroStatusAf#origemAf` (11b) — valor real de "veio do site" não confirmado** — a Fase 1
+    documentou `LSTSTATUS.ORIGEM` como `"S"=Site`, mas a leitura do código de negócio pela Fase 2
+    (§2.2) só encontrou o valor `"E"` sendo comparado/usado para esse sentido; `"S"` nunca aparece
+    em nenhum `If cOrigem = ...` do repositório. Confirmar com uma amostra real de produção
+    (`SELECT DISTINCT aforigin FROM fastservice.wslc_af_cabecalho`) antes de fixar o enum/validação
+    correspondente em Java — por isso o campo é mantido como `String` livre, não enum, nesta
+    versão.
+54. **Status 2/3/4/8/9 de `StatusEventoAf` (11b) — candidatos a descarte desde 2019, nunca
+    removidos** — o requisito RFS36835 (maio-junho/2019) já marcava essas chamadas de
+    `GravaStatusAF` como `"(Descartar)"` em pelo menos 15 pontos do legado, mas nenhuma foi de fato
+    removida em produção nos mais de 5 anos seguintes (achado 🔴 da Fase 2, §5.4). Esta versão
+    replica os 9 códigos sem omitir nenhum, para não fabricar uma decisão de negócio; confirmar com
+    o time de negócio quais ainda são consumidos pelo site antes de simplificar o enum.
 
 ## Como rodar
 
@@ -1016,12 +1066,12 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 435 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 448 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento) compilam sem erro.
-   - **Os 549 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+   - **Os 557 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
-     Financeiro + 129 de Preços/Frete/Parâmetros + 166 de Integrações Externas/RH/Diversos + 47 de
+     Financeiro + 129 de Preços/Frete/Parâmetros + 166 de Integrações Externas/RH/Diversos + 55 de
      Lista de Casamento) — não só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem
      usada nas sessões anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:

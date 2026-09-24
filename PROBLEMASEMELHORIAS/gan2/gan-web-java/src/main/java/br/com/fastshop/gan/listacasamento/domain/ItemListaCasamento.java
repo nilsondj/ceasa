@@ -64,6 +64,14 @@ public class ItemListaCasamento {
     @Column(name = "nota_fiscal_remessa")
     private Long notaFiscalRemessa;
 
+    /** {@code NNFDV} — nota fiscal de devolução; usada por {@code CapturaAfService} (11b). */
+    @Column(name = "nota_fiscal_devolvida")
+    private Long notaFiscalDevolvida;
+
+    /** {@code NSEQ} — sequência do item dentro da lista, usada para vínculo com o site (11b). */
+    @Column(name = "sequencia")
+    private Integer sequencia;
+
     /** {@code NFAZ_RB} — libera o item para separação/expedição. */
     @Column(name = "autorizacao_efetivada", nullable = false)
     private boolean autorizacaoEfetivada;
