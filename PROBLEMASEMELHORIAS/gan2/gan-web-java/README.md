@@ -368,10 +368,11 @@ Consignação, CRM/Normativos, RH). Esta versão cobre o núcleo da Assistência
 de estados da ficha técnica), três das quatro partes de 10b (a cascata de PIS/COFINS na entrada
 `PISCOENT`, o controle de recolhimento de ICMS-ST `STCONTROLE`, e o núcleo de negócio da
 importação de retorno de RPS/NFS-e `NFEIMPORTA`), o fluxo de aprovação de Circulares/Boletins
-Normativos (10c, `CARQNORMA`) e o motor de filtro de extração de dados de marketing/CRM (10c,
-`EXTPESQ`). Devolução ao fornecedor, a ficha física WMS, `ETERCMOV` (única parte restante de 10b),
-o restante de 10c (`FCORREIO`/`EDADOSINP`/`EFABRIC`/`FOPECEL`/`CTRLARQM`) e o sub-tema 10d (RH)
-ficam fora, ver abaixo.
+Normativos (10c, `CARQNORMA`), o motor de filtro de extração de dados de marketing/CRM (10c,
+`EXTPESQ`) e o saldo de estoque de terceiros/consignação (10b, `ETERCMOV`/`ETERC`, fechando as
+quatro partes de 10b). Devolução ao fornecedor, a ficha física WMS, o restante de 10c
+(`FCORREIO`/`EDADOSINP`/`EFABRIC`/`FOPECEL`/`CTRLARQM`) e o sub-tema 10d (RH) ficam fora, ver
+abaixo.
 
 **Implementado:**
 - `FichaTecnica` (EATEC/EATEC_R, unificadas numa única tabela com flag `arquivada`) e `LogFicha`
@@ -413,6 +414,11 @@ ficam fora, ver abaixo.
 - `FiltroExtracaoService` — motor de decisão "incluir ou descartar" de extração de pesquisas de
   marketing/CRM (`EXTPESQ`), equivalente ao núcleo repetido em `extdados.prg`
 - API REST: avaliação de filtro de extração
+- `SaldoTerceiroService` — saldo de estoque de terceiros/consignação, tratado como **projeção
+  sempre recalculável** a partir dos movimentos (`ETERCMOV`), não como estado gravado por
+  incremento — a própria Fase 2 recomenda esse desenho para `ETERC`. Inclui a inversão de sinal
+  `VES` vs. `ECADMOV->TFUNC` (achado confirmado por leitura direta do código de gravação)
+- API REST: recálculo de saldo de terceiros, inversão de VES
 
 **Correção deliberada em relação ao legado (achado 🟡 da Fase 2, §7.2)**: o legado tem cinco
 caminhos de código independentes que arquivam uma ficha, e um deles (saída física da rua D via
@@ -456,6 +462,15 @@ igualmente por qualquer caminho), essa lacuna é estruturalmente impossível de 
   de tela genérico, exclusão de tipo de pesquisa sem checar vínculo em `EXTPESQ`) não foram
   portados — a Fase 2 já os classifica como de baixo risco/impacto de UX.
 
+**Correção estrutural deliberada em `SaldoTerceiroService` (fecha a última parte de 10b,
+`ETERCMOV`)**: o legado mantém `ETERC` como saldo incrementalmente atualizado por dois caminhos
+independentes (`conf_terc.prg` em lote, e `canc_dev.prg` no cancelamento interativo), com um
+achado 🔴 da Fase 2 de possível cálculo incorreto de `RVAL` no cancelamento em ambiente Oracle
+(mistura de acesso a `hReg`/`etercmov->` que pode reposicionar o cursor errado durante um
+`UPDATE`). Esta reescrita segue a recomendação da própria Fase 2 de tratar o saldo como projeção
+sempre recalculável a partir dos movimentos — não há incremento/decremento a aplicar sobre um
+valor já persistido, então essa classe de bug não pode ocorrer aqui por construção.
+
 **Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
 completa):
 - Devolução de Compra ao Fornecedor (`PDEVCOMP`/`PDEVCOMPITENS`/`PDEVFICHAT`) — depende de cálculo
@@ -467,10 +482,12 @@ completa):
 - Dentro de 10b: os **parsers de layout posicional por prefeitura** (São Paulo/Barueri/Rio de
   Janeiro/Taboão da Serra/Votorantim — `NFEValidaImporta*()`, checksums de arquivo) não são
   portados; `ImportacaoRpsService` assume que a linha já foi extraída do arquivo por quem chama.
-  `ETERCMOV` (estoque de terceiros/consignação — job batch de reconciliação com um bug suspeito de
-  cálculo em ambiente Oracle, achado 🔴 não confirmado) também fica fora. O levantamento de
-  pendências de ST (varredura de `ERENT`/`ERECOMP`) não é portado — `ControleIcmsStService` cobre
-  só o ciclo de vida a partir da confirmação de pagamento.
+  O levantamento de pendências de ST (varredura de `ERENT`/`ERECOMP`) não é portado —
+  `ControleIcmsStService` cobre só o ciclo de vida a partir da confirmação de pagamento. Dentro de
+  `ETERCMOV`: o job batch `conf_terc.prg` (varredura de `FRSAID`/`ERENT`/`ERECOMP` para
+  construir a lista de movimentos) e a deduplicação de movimentos sujos (`aBugs`) não são
+  portados — `SaldoTerceiroService` assume que a lista de movimentos já foi montada e
+  deduplicada por quem chama.
 - Dentro de 10c: os fluxos completos de `EXTPESQ` (cadastro/agendamento da extração,
   consolidação por valor mínimo, geração de CSV por fonte de dados real — `FiltroExtracaoService`
   cobre só o motor de decisão de filtro), `FCORREIO` (objetos postais SEDEX/PAC), `EDADOSINP`
@@ -627,6 +644,12 @@ completa):
     de automação nunca apareciam em nenhuma extração). Corrigir sem avisar a área de CRM pode
     fazer campanhas passarem a incluir/excluir clientes de forma diferente do histórico recente —
     confirmar com o time de negócio antes de ligar em produção.
+36. **`SaldoTerceiroService` recalcula do zero, não incrementalmente** — mudança deliberada de
+    estratégia em relação ao legado (ver correção estrutural na seção do módulo). Antes de
+    produção, confirmar com o time de supply/fiscal que o volume de movimentos por chave
+    (produto+parceiro) é pequeno o suficiente para recalcular a cada consulta sem problema de
+    performance — se não for, a reescrita precisa de uma projeção materializada com invalidação
+    explícita, não recálculo síncrono a cada chamada.
 
 ## Como rodar
 
@@ -636,13 +659,13 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 278 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 284 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos) compilam sem erro.
-   - **Os 348 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+   - **Os 355 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
-     Financeiro + 43 de Preços/Frete/Parâmetros + 98 de Integrações Externas/RH/Diversos) — não só
-     compilam. Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões
+     Financeiro + 43 de Preços/Frete/Parâmetros + 105 de Integrações Externas/RH/Diversos) — não
+     só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões
      anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
      - `Set.of(...).contains(null)` lança `NullPointerException` em Java moderno (diferente de
@@ -680,16 +703,16 @@ desenvolvimento/CI.)
 
 ## Próximos passos sugeridos
 
-1. Resolver as 35 decisões de design listadas acima com o time de negócio.
+1. Resolver as 36 decisões de design listadas acima com o time de negócio.
 2. Escrever testes de integração com `ApplicationContext`/`@DataJpaTest` — hoje só há testes
    unitários puros (rápidos, mas não cobrem Flyway/mapeamento JPA real).
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
    (`gan-web`?), já que o projeto cresceu além do módulo Cadastros — adiado para não causar
    churn desnecessário enquanto o projeto ainda está em fase de prova de conceito.
 4. Próximo módulo candidato: ver `docs-claude/business-rules/` (Fiscal Saída — maior risco,
-   recomendado por último — ou os sub-temas restantes: `ETERCMOV` (última parte de 10b), o
-   restante de 10c (FCORREIO/EDADOSINP/EFABRIC/FOPECEL/CTRLARQM), RH (10d), ou Preços/Frete/
-   Parâmetros 08b/08c).
+   recomendado por último — ou os sub-temas restantes: o restante de 10c
+   (FCORREIO/EDADOSINP/EFABRIC/FOPECEL/CTRLARQM), RH (10d), ou Preços/Frete/Parâmetros 08b/08c —
+   10b agora está com suas quatro partes cobertas).
 5. Específico do módulo Trocas: implementar a emissão fiscal real da NF de devolução/entrada
    quando o módulo Fiscal Saída existir, e revisitar as exceções por categoria/marca
    deliberadamente deixadas de fora desta primeira versão.
