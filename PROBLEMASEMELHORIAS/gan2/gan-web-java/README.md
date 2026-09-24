@@ -1,9 +1,9 @@
 # gan-cadastros
 
-Reescrita em **Java (Spring Boot)** de nove módulos do sistema GAN (ERP legado em
+Reescrita em **Java (Spring Boot)** de dez módulos do sistema GAN (ERP legado em
 xHarbour/Harbour da Fast Shop S.A.): **Cadastros**, **Estoque**, **Trocas e Devoluções**,
 **Catálogo de Produtos**, **Vendas/PDV/Comissões**, **Financeiro**, **Preços/Frete/Parâmetros**,
-**Integrações Externas/RH/Diversos** e **Lista de Casamento**.
+**Integrações Externas/RH/Diversos**, **Lista de Casamento** e **Fiscal Saída**.
 
 Pipeline seguido para cada módulo:
 
@@ -887,6 +887,82 @@ completa):
 - Criação de cliente novo em `SCADGER` a partir do CPF informado no cadastro — delegado ao módulo
   Cadastros, não replicado aqui
 
+## Módulo Fiscal Saída
+
+Décimo e último módulo do pipeline. Baseado em
+[`docs-claude/business-rules/02-fiscal-saida-indice.md`](../docs-claude/business-rules/02-fiscal-saida-indice.md)
+(+ 02a) — o próprio índice da Fase 2 descreve este como "o módulo de maior risco de compliance
+fiscal documentado até agora". Esta primeira leva cobre a resolução do bloqueador de compliance
+mais citado do projeto inteiro (`IsContribuinte`) e o núcleo de emissão de 02a: numeração/série de
+documento e a decisão de canal (cupom eletrônico vs. nota fiscal completa). Cálculo de impostos
+(ICMS/ICMS-ST/DIFAL/FCP/PIS-COFINS/IBS-CBS, 02b), SEFAZ/cancelamento (02c) e NFS-e/RPS (02d) ficam
+para extensões futuras deste módulo — ver README.
+
+**Achado que reverte um bloqueador documentado em três lugares da Fase 2**: `IsContribuinte`
+(`ganlib4.prg:72015-72044`) foi citado como tendo um "marcador de conflito de merge CVS não
+resolvido" em `00-cadastros-indice.md`, `01a-cliente-fornecedor-credito.md` e neste índice — os
+três recomendavam não portar nenhuma regra dependente dela sem validação do time de negócio. A
+leitura direta do código-fonte **atual** confirma que não há ambiguidade de comportamento: os
+marcadores de merge (`=======`/`>>>>>>> 1.722`) e a assinatura de função morta (com parâmetro
+`lRevenda`) são resíduo de um merge malfeito nunca limpo, mas **Harbour executa a última
+declaração de uma função** — regra determinística da linguagem, não uma leitura em disputa. A
+própria seção "IsContribuinte" de `01a` já havia chegado a essa conclusão por semântica de
+linguagem; os documentos de nível mais alto (`00`/`02`-índice) não haviam propagado essa resolução
+e continuavam tratando o ponto como bloqueador aberto. `IsContribuinteService` implementa
+exatamente a função vigente (sem marcador de merge, `ganlib4.prg:72015-72044`), citada em detalhe
+no Javadoc da classe. Isso **não** dispensa a validação humana dos demais riscos reais e
+confirmados deste módulo (arredondamento fiscal inconsistente com rejeição SEFAZ documentada,
+dessincronização `FRSAID.SCANC`, 4 cópias divergentes de `Gera_Nfe`, fallback silencioso de
+alíquota de ISS) — apenas remove o `IsContribuinte` da lista de bloqueadores.
+
+**Implementado (02a — Emissão: Numeração, Série e Decisão de Canal):**
+- `IsContribuinteService` — ver achado acima; inclui a exceção hardcoded de Operador Logístico
+  (DMND0001872)
+- Reaproveitamento do gerador de identificadores já construído no módulo Preços/Frete/Parâmetros
+  (`GeradorIdService`/`ConsultaIdService`, equivalentes a `PegaId()`/`ConsultaId()`) — os casos
+  `"NOTAFISCAL"` (limite 999.998, com rotação de série) já estavam cobertos; esta extensão
+  adiciona `DOCNAOFISCAL` (`STIPDOC="XF"`) e `MOVFIN_MF` (`STIPDOC="MF"`) ao enum
+  `TipoDocumentoId` e os campos correspondentes a `ParametroFilial`, sem duplicar o motor de
+  geração — a mesma correção estrutural já documentada naquele módulo (dual sequence-Oracle/
+  contador-DBF unificado) se estende automaticamente aos novos tipos
+- `SerieFiscalService` — equivalente a `GetSerie()`: seleção do campo de série por tipo de
+  documento/canal (`PSERIE`/`PSERIE_DNF`/`PSERIE_MF`/`PSERIE_SAT`/`PSERIE_NFC`/`PSERIE_CT`) e o
+  algoritmo de decremento de série (`"U1"→"UN"`, `"UO"→"UM"`, `"XA"→"X9"`, senão ASCII-1) —
+  **não confundir** com `RotacaoSerieService` (módulo Parâmetros), que implementa o algoritmo
+  **inverso** (incremento) de uma função irmã diferente (`GetNewSerie()`)
+- `DecisaoCanalEmissaoService` — equivalente a `Gera_PKNota_Cx`/`DeveEmitirNFe`/`PodeEmitirCupom`:
+  PJ sempre emite nota completa; CD com balcão + PF/não-contribuinte/PAF forçado força nota
+  completa; Ultra Fast sem PDV fiscal força nota completa; `DeveEmitirNFe` (filial e-commerce,
+  condição VL/BB, CD com entrega futura, celular pós-pago) força nota completa; ordem de
+  prioridade de canal NFC-e→SAT→MFE(contingência vira NFC-e)→MFE→ECF legado; limites de valor por
+  canal (R$ 10.000 configurável) com as mensagens literais do legado
+- `NotaFiscalSaida` — cabeçalho de `FRSAID` (subconjunto: identidade, numeração, valores base;
+  campos de tributação e status SEFAZ chegam nas próximas extensões)
+- API REST: decisão de canal, verificação de contribuinte
+
+**Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
+completa):
+- Cálculo de impostos (02b) — ICMS/ICMS-ST/DIFAL/FCP/PIS-COFINS/IBS-CBS; domínio de maior volume e
+  risco do módulo (825 linhas só de regras de negócio documentadas), incluindo o achado 🔴
+  confirmado de arredondamento fiscal inconsistente (`MyRound` trunca, `Round`/`Round_Tx`
+  arredondam, usados misturados na mesma função, com citação de rejeição real pela SEFAZ) — exige
+  definir uma única estratégia de arredondamento (`BigDecimal`+`RoundingMode` explícito por tipo
+  de imposto) antes de portar qualquer fórmula, conforme a própria recomendação da Fase 2
+- SEFAZ/cancelamento/monitoramento (02c) — inclui o achado 🔴 confirmado de dessincronização real
+  entre `FRSAID.SCANC` e o cancelamento efetivo na SEFAZ (ticket de produção `RITM0044085`) e as 4
+  cópias divergentes de `Gera_Nfe` espalhadas pelo código-fonte
+- NFS-e/RPS/notas complementares (02d) — inclui o achado 🟡 de fallback silencioso de alíquota de
+  ISS para 5% em pelo menos 4 caminhos divergentes
+- `Cancela_NF()` (`ganlib3.prg:10464+`) — função de milhares de linhas com mais de 50 tabelas
+  satélites afetadas (estoque, hexadecimais, comissões, contas a receber/pagar, trocas); a própria
+  Fase 2 recomenda um levantamento dedicado antes de portar, não um cancelamento superficial
+- `EmiteCupomFiscal`/`EnviaXMLCupom`/`Gera_Nfe` (montagem e transmissão real do XML fiscal,
+  polling de status SEFAZ, impressão de DANFE/cupom) — a orquestração completa de emissão
+  eletrônica depende do cálculo de impostos (02b) e da integração SEFAZ (02c), ainda não portados
+- Pendência de captura de IMEI/hexadecimal, "self-healing" automático de rejeição de NFC-e/SAT/MFE
+  (restauração de pedido sob número novo), e `emiss_nfcompl.prg` (ferramenta de back-office para
+  Complemento de ICMS, já documentada como não fazendo parte do "caminho quente" de vendas)
+
 ## Decisões de design que precisam de validação do time de negócio antes de produção
 
 1. **`StatusCadastro`** (`CreditoService`) — consolida os 4 mecanismos de bloqueio do legado
@@ -1158,6 +1234,25 @@ completa):
     desde 2012 (substituído por `PDEVFICHAT`); modelado aqui apenas para que a ordem de checagem
     do §9.3 (SFICHATEC antes de PDEVFICHAT) fique testável, não porque se espere que pedidos novos
     o usem. Confirmar com o DBA se ainda existem linhas históricas antes de eventualmente remover.
+62. **Campos e comportamento de rotação de `DOCNAOFISCAL`/`MOVFIN_MF` não confirmados** (Fiscal
+    Saída/Parâmetros) — a Fase 2 documenta que `"DOCNAOFISCAL"`/`"MOVFIN_MF"` seguem "o mesmo
+    padrão dual sequence-Oracle/contador-DBF" de `"NOTAFISCAL"`, mas não confirma os nomes exatos
+    dos campos de `SPARAMTO` nem se a rotação automática de série se aplica a eles. Modelados aqui
+    com campos próprios nomeados por analogia (`pnf_dnf`/`pnf_mf`) e sem rotação de série (decisão
+    conservadora, não confirmada) — validar nomenclatura e comportamento com o time fiscal/DBA
+    antes de migrar dados reais.
+63. **Gatilho de `SerieFiscalService#decrementarSerie` não implementado** (Fiscal Saída) — a Fase 2
+    descreve que `GetSerie()` decrementa a série quando "o próximo número já consultado" excede um
+    limite, mas não confirma o valor desse limite nem a fonte exata. Os dois blocos de construção
+    (seleção de campo de série, algoritmo de decremento) estão implementados e testados
+    isoladamente; a orquestração de quando disparar o decremento durante a aquisição de número
+    fica pendente até essa confirmação.
+64. **Limites de valor de cupom fiscal (R$ 10.000) tratados como configuráveis, não hardcoded** —
+    `DecisaoCanalEmissaoService` externaliza os quatro limites citados literalmente pela Fase 2
+    (`gan.fiscal-saida.limite-*`) em vez de fixá-los no código; os valores-default replicam
+    exatamente os literais do legado, mas por serem "legislação fiscal do estado" (texto da própria
+    mensagem de erro), o time fiscal deve confirmar se algum limite já mudou por UF antes de
+    assumir R$ 10.000 como universal.
 
 ## Como rodar
 
@@ -1167,13 +1262,13 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 474 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 486 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
-     Integrações Externas/RH/Diversos + Lista de Casamento) compilam sem erro.
-   - **Os 599 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+     Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída) compilam sem erro.
+   - **Os 627 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
-     Financeiro + 158 de Preços/Frete/Parâmetros + 179 de Integrações Externas/RH/Diversos + 55 de
-     Lista de Casamento) — não só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem
+     Financeiro + 160 de Preços/Frete/Parâmetros + 179 de Integrações Externas/RH/Diversos + 55 de
+     Lista de Casamento + 26 de Fiscal Saída) — não só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem
      usada nas sessões anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
      - `Set.of(...).contains(null)` lança `NullPointerException` em Java moderno (diferente de

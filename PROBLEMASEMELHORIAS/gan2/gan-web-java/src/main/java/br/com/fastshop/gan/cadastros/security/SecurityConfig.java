@@ -90,6 +90,10 @@ public class SecurityConfig {
                         // Parametrização fiscal de PIS/COFINS na entrada — mesmo nível de
                         // sensibilidade de /api/parametros/**.
                         .requestMatchers("/api/fiscal-entrada/**").hasAnyRole("GERENTE", "ADMIN")
+                        // Fiscal Saída decide impostos/canal de emissão de NF — mesmo nível de
+                        // sensibilidade de /api/fiscal-entrada/**, nunca aberto a vendedor comum.
+                        // Ver docs-claude/business-rules/02-fiscal-saida-indice.md.
+                        .requestMatchers("/api/fiscal-saida/**").hasAnyRole("GERENTE", "ADMIN")
                         // Aprovação de normativo interno é restrita a Excelência Operacional/
                         // aprovadores técnicos designados, não a qualquer usuário — ver
                         // docs-claude/business-rules/10c-crm-correios-normativos-diversos.md.

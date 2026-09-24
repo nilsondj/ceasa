@@ -60,6 +60,11 @@ public class Pessoa {
     @Column(name = "inscricao_estadual", length = 20)
     private String inscricaoEstadual;
 
+    /** {@code SCADGER->RME} — {@code true} quando PJ está marcada como isenta/não contribuinte de
+     *  ICMS; usado por {@code IsContribuinteService} (módulo Fiscal Saída). */
+    @Column(name = "isento_icms", nullable = false)
+    private boolean isentoIcms;
+
     @Column(name = "inscricao_municipal", length = 20)
     private String inscricaoMunicipal;
 

@@ -64,6 +64,14 @@ public class ParametroFilial {
     @Column(nullable = false)
     private long pnfce;
 
+    /** Campo exato de {@code SPARAMTO} não confirmado pela Fase 2 (ver {@link TipoDocumentoId#DOCNAOFISCAL}). */
+    @Column(name = "pnf_dnf", nullable = false)
+    private long pnfDocNaoFiscal;
+
+    /** Campo exato de {@code SPARAMTO} não confirmado pela Fase 2 (ver {@link TipoDocumentoId#MOVFIN_MF}). */
+    @Column(name = "pnf_mf", nullable = false)
+    private long pnfMovFinMf;
+
     /** SPARAMTO.PSERIE — série fiscal corrente da NOTAFISCAL. */
     @Column(nullable = false, length = 4)
     private String pserie;
@@ -72,6 +80,27 @@ public class ParametroFilial {
     @Column(name = "pserienfe", nullable = false, length = 4)
     private String pserienfe;
 
+    /** SPARAMTO.PSERIE_DNF — série para documento não fiscal (XF). Ver {@code SerieFiscalService}
+     *  (módulo Fiscal Saída, docs-claude/business-rules/02a-emissao-nfe-venda.md, "Série"). */
+    @Column(name = "pserie_dnf", length = 4)
+    private String pserieDocNaoFiscal;
+
+    /** SPARAMTO.PSERIE_MF — série para movimento financeiro (MF). */
+    @Column(name = "pserie_mf", length = 4)
+    private String pserieMovFin;
+
+    /** SPARAMTO.PSERIE_SAT. */
+    @Column(name = "pserie_sat", length = 4)
+    private String pserieSat;
+
+    /** SPARAMTO.PSERIE_NFC. */
+    @Column(name = "pserie_nfc", length = 4)
+    private String pserieNfc;
+
+    /** SPARAMTO.PSERIE_CT — série de cancelamento/troca. */
+    @Column(name = "pserie_ct", length = 4)
+    private String pserieCancelamentoTroca;
+
     public long getContador(TipoDocumentoId tipo) {
         return switch (tipo) {
             case NOTAFISCAL -> pnf;
@@ -79,6 +108,8 @@ public class ParametroFilial {
             case NFS2 -> pnfB;
             case DOCINT -> pdocint;
             case NFCE -> pnfce;
+            case DOCNAOFISCAL -> pnfDocNaoFiscal;
+            case MOVFIN_MF -> pnfMovFinMf;
         };
     }
 
@@ -89,6 +120,8 @@ public class ParametroFilial {
             case NFS2 -> pnfB = valor;
             case DOCINT -> pdocint = valor;
             case NFCE -> pnfce = valor;
+            case DOCNAOFISCAL -> pnfDocNaoFiscal = valor;
+            case MOVFIN_MF -> pnfMovFinMf = valor;
             default -> throw new RegraNegocioException("Tipo de documento sem contador legado: " + tipo);
         }
     }

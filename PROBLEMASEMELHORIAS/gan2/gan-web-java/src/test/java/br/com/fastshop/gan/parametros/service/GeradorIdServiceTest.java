@@ -125,6 +125,27 @@ class GeradorIdServiceTest {
     }
 
     @Test
+    void docNaoFiscalUsaCampoProprioDeSparamto() {
+        when(consultaIdService.usaSequence(TipoDocumentoId.DOCNAOFISCAL)).thenReturn(false);
+        parametro.setPnfDocNaoFiscal(3L);
+
+        long novoId = service.gerarProximoId(TipoDocumentoId.DOCNAOFISCAL, 1, "01");
+
+        assertThat(novoId).isEqualTo(4L);
+        assertThat(parametro.getPnfDocNaoFiscal()).isEqualTo(4L);
+    }
+
+    @Test
+    void movimentoFinanceiroUsaCampoProprioDeSparamto() {
+        when(consultaIdService.usaSequence(TipoDocumentoId.MOVFIN_MF)).thenReturn(false);
+        parametro.setPnfMovFinMf(7L);
+
+        long novoId = service.gerarProximoId(TipoDocumentoId.MOVFIN_MF, 1, "01");
+
+        assertThat(novoId).isEqualTo(8L);
+    }
+
+    @Test
     void filialSemParametroCadastradoLancaExcecao() {
         when(parametroFilialRepository.buscarComLock(1, "02")).thenReturn(Optional.empty());
 

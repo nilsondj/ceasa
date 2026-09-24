@@ -25,7 +25,21 @@ public enum TipoDocumentoId {
      */
     NFS2(999_998, false, false),
     DOCINT(999_999_999, false, true),
-    NFCE(999_999, false, false);
+    NFCE(999_999, false, false),
+    /**
+     * Usado para {@code STIPDOC="XF"} (documento não fiscal) — equivalente ao case
+     * {@code "DOCNAOFISCAL"} de {@code PegaId()}. A Fase 2 confirma o mesmo padrão dual
+     * sequence-Oracle/contador-DBF, mas não confirma o campo exato de {@code SPARAMTO} nem se a
+     * rotação de série se aplica (ver docs-claude/business-rules/02a-emissao-nfe-venda.md, seção
+     * "Numeração de NF e série"); modelado aqui com o mesmo limite de {@link #NOTAFISCAL} e sem
+     * rotação de série, por analogia — decisão de design a confirmar com o time fiscal.
+     */
+    DOCNAOFISCAL(999_998, false, false),
+    /**
+     * Usado para {@code STIPDOC="MF"} (movimento financeiro não fiscal) — equivalente ao case
+     * {@code "MOVFIN_MF"} de {@code PegaId()}. Mesma ressalva de {@link #DOCNAOFISCAL}.
+     */
+    MOVFIN_MF(999_998, false, false);
 
     private final long limite;
     private final boolean comSerieRotacao;
