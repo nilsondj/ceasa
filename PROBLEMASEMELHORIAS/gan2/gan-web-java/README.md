@@ -299,10 +299,11 @@ Parâmetros Centrais do Sistema (08a: gerador de identificadores e rotação de 
 Natureza de Operação/Calendário/CFOP (08d: determinação de CFOP, feriados/dia útil, prazo de
 remessa), o cálculo de frete cobrado do cliente (08c: cascata de tabela, fórmula por item, tipo
 de transporte, portão de cobrança), o núcleo do frete a pagar à transportadora (08c, `FRETES` —
-fechamento de cabeçalho, rateio por cubagem, efetivação) e a importação de planos/preços de
-celular (08b, `FCADCEL`/`FTABCEL`, "PriceZ"). O motor de recálculo de preço de `FTABPR`
-(`rtabelaE`/`confmatpr`/`gertb_mp`, dentro de 08b) e a parte financeira/contábil do frete a pagar
-(08c, `TCTP`/contabilização/CT-e) ficam fora, ver abaixo.
+fechamento de cabeçalho, rateio por cubagem, efetivação), a importação de planos/preços de
+celular (08b, `FCADCEL`/`FTABCEL`, "PriceZ") e o motor de recálculo de preço de `FTABPR` (08b,
+`rtabelaE`/`confmatpr.prg`/`gertb_mp.prg`/`rot_dir.prg`). A parte financeira/contábil do frete a
+pagar (08c, `TCTP`/contabilização/CT-e) e a gravação de preço via tela/rajada/agendamento
+(`ProcessaRajadaGravarPreco`/`fGravaPreco`, dentro de 08b) ficam fora, ver abaixo.
 
 **Implementado (08a — Parâmetros Centrais):**
 - `ParametroFilial` (SPARAMTO, escopo mínimo) e `ContadorSequencia` (simula uma {@code SEQUENCE}
@@ -371,6 +372,29 @@ celular (08b, `FCADCEL`/`FTABCEL`, "PriceZ"). O motor de recálculo de preço de
   esgotamento de saldo de rebate (`DadosNfCel`)
 - API REST: importação de planos, importação de preços, desativação por rebate esgotado
 
+**Implementado (08b — Motor de Recálculo de Tabela de Preço, `FTABPR`):**
+- `RegraComissaoTabelaPrecoService` — consolida num único serviço a cascata de comissão do
+  vendedor duplicada em pelo menos 3 funções do legado (`rtabelaE`, `ProcessaRajadaGravarPreco`,
+  `fGravaPreco`): garantia/seguro/quebra e "suporte digital" delegam a `ComisProdService` (módulo
+  Vendas/PDV/Comissões, reaproveitado); NIO/instalação/entrega programada usa a regra fixa própria
+  de `rtabelaE` (5%, ou 0% se o código contém `"COMBAT"`); produtos físicos usam a matriz por
+  tabela/linha (`AR`→1,5%, `68/71/72/73/LC/PS`→0,5%, `58/92/FI`→0,5% só na filial 71, `74/AE`→0,5%,
+  `S800`→3%, `EL/UT/PR`→1,75%, `M1`→2%, default 1%)
+- `RecalculoPrecoService` — equivalente a `rtabelaE`: markup/preço calculado a partir do custo de
+  reposição e dos componentes fiscais/comissão/ganho, recálculo condicional de `BPRECO1` por
+  `nProc` (preserva preço digitado manualmente na tela), `BPRECO2`/`BPRECO3` derivados,
+  aprovação automática por margem real embutida no preço final (nunca por lista hardcoded de
+  nomes — ver correção deliberada abaixo), piso de preço nas filiais 75/76, exclusão do registro
+  quando o preço fica negativo
+- `SincronizacaoTabelaMestreService` — equivalente a `confmatpr.prg`: sincroniza 96/00→92/00
+  quando um dos 6 campos-gatilho diverge, replica para 71/58/FI/PS com recálculo em cada uma
+- `GeracaoPrecoRuaEstoqueService` — equivalente às partes 2-3 de `gertb_mp.prg`: cria preço nas
+  ruas de estoque (75/76/77) sempre por herança do preço da filial padrão (nunca recalculado do
+  zero), expurga linha sem alteração há mais de 6 dias e sem saldo físico correspondente
+- `NivelamentoGarantiaInstalacaoService` — equivalente aos itens 2-3 de `rot_dir.prg`: garante
+  linha em branco de garantia/instalação em cada tabela elegível, espelhando a tabela 96
+- API REST: consulta por tabela, recálculo pontual de um item
+
 **Correções deliberadas em relação ao legado:**
 - O caminho legado usava `RLock()` num laço de espera indefinida, sem timeout (achado 🔴 da
   Fase 2). Aqui o lock pessimista via JPA usa o timeout padrão do banco/driver.
@@ -384,6 +408,11 @@ celular (08b, `FCADCEL`/`FTABCEL`, "PriceZ"). O motor de recálculo de preço de
   portar os 66 blocos `case` (replicando o risco de duplicidade que causou o bug), `CfopService`
   usa uma tabela de decisão com chave única `(tipoMovimento, comSubstituicaoTributaria)` — essa
   classe de bug é estruturalmente impossível de reproduzir nesse desenho.
+- `RecalculoPrecoService` (08b) nunca usa a lista hardcoded de nomes de ex-funcionários
+  (`"MARIE_JULIO_MILTON_MARIO"`/`"MARIE_JULIO_"`) que `rtabelaE` usa para decidir se `BAPROV` deve
+  ser limpo/reavaliado (achado 🔴 da Fase 2, mesmo padrão de risco já visto em Cadastros e Lista de
+  Casamento) — a pendência de aprovação é associada ao login recebido por parâmetro
+  (`ContextoRecalculoPreco#aprovadorLogado`), resolvido pela autorização de papel de quem chama.
 
 **Replicação literal não corrigida em `DeterminacaoTipoTransporteService` (08c)**: a classificação
 FTC vs. FTT de `FindTipTransp()` é assimétrica entre os dois ramos (transportadora do item
@@ -400,14 +429,18 @@ negócio documentada** diretamente — histórico de preço em `FTABCEL` decide 
 
 **Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
 completa):
-- Dentro de 08b: o motor de recálculo de preço de `FTABPR` (`rtabelaE`/`confmatpr.prg`/
-  `gertb_mp.prg`/`ProcessaRajadaGravarPreco`/`fGravaPreco`) — inclui regras de comissão/juros/markup
-  hardcoded por tabela/prefixo em pelo menos 3 lugares, uma lista de usuários hardcoded para
-  aprovação automática (achado 🔴 de risco equivalente ao já sinalizado em Cadastros), e múltiplos
-  pontos que a própria Fase 2 marcou como exigindo validação humana antes de portar (fórmula
-  `BPRECO2` matematicamente neutra, redundância entre `confmatpr`/`gertb_mp`, lista de tabelas
-  espelho hardcoded) — não portado por não ser um núcleo de regra isolado e bem confirmado como o
-  restante desta reescrita. O parsing dos arquivos-texto de importação (`cad_plano_celular_*.txt`/
+- Dentro de 08b: `ProcessaRajadaGravarPreco`/`fGravaPreco` (gravação de preço via tela/rajada/
+  agendamento) — depende de tabelas auxiliares não modeladas (`JTABFOR` histórico de preço
+  sugerido, `FTABRETER` auditoria de retenção, `GravaValorMinimoCentral` externa) e do ajuste
+  iterativo de convergência de preço entre UFs distintas (até 3 tentativas); a parte 1 de
+  `gertb_mp.prg` (criação de cabeçalho `FCADTAB` das sub-tabelas 75/76/77 via `CriaReg()` —
+  `FCADTAB` não é modelada nesta reescrita, só `FTABPR`); o caso especial de conjunto com rateio
+  desativado em `GravaNovoPrecoEtiqueta()`; a replicação para a tabela auxiliar de PAF-ECF; e o
+  passo (b) de `confmatpr.prg` (cópia para `BNUM=92,BFILIAL=71/63`, um segundo eixo de replicação
+  que a própria Fase 2 marca como possivelmente redundante com o passo (c) já implementado — ver
+  decisão de design no README). A lista de tabelas replicadas (`71/58/FI/PS`) permanece hardcoded
+  como no legado, não extraída para configuração (achado 🔴 pendente, ver decisão de design). O
+  parsing dos arquivos-texto de importação (`cad_plano_celular_*.txt`/
   `precos_celular_*.txt`) e o path de rede hardcoded (`/home4/samba/remoto/m1/...`) também não são
   portados — `ImportacaoPlanoCelularService`/`ImportacaoPrecoCelularService` assumem que a linha já
   chegou estruturada. O decremento de saldo de rebate em si (`DadosNfCel`, faturamento de venda de
@@ -1057,6 +1090,32 @@ completa):
     removida em produção nos mais de 5 anos seguintes (achado 🔴 da Fase 2, §5.4). Esta versão
     replica os 9 códigos sem omitir nenhum, para não fabricar uma decisão de negócio; confirmar com
     o time de negócio quais ainda são consumidos pelo site antes de simplificar o enum.
+55. **Fórmula de markup de `RecalculoPrecoService` emprestada de `revetb.prg`, não confirmada
+    idêntica a `rtabelaE`** (08b) — a Fase 2 não documentou a fórmula exata de `rtabelaE` para
+    markups/limites, só a forma geral ("fórmulas encadeadas"); esta reescrita usa a fórmula
+    concreta confirmada para `revetb.prg` (mesmo cálculo sobre o mesmo campo `FTABPR`) como
+    aproximação. Confirmar com o time de precificação se as duas rotinas realmente convergem para
+    a mesma fórmula antes de tratar isso como definitivo.
+56. **Bucket de comissão "M1" (2%) presente em `rtabelaE` mas não em `revetb.prg`**
+    (`RegraComissaoTabelaPrecoService`, 08b) — a cascata de comissão por tabela/linha de produto
+    está duplicada em pelo menos 3 lugares do legado; a leitura da Fase 2 sobre `rtabelaE` inclui
+    um bucket de 2% para linha `"M1"` que a leitura sobre `revetb.prg` não menciona. Implementado
+    aqui exatamente como documentado para `rtabelaE`, sem harmonizar as duas fontes — confirmar com
+    o time de precificação se a divergência é real ou uma omissão de leitura.
+57. **`BPRECO2 = INT(BPRECO1*.88/.88+.5)` é uma identidade matemática** (`RecalculoPrecoService`,
+    08b) — coeficiente `.88/.88` cancela, resultando sempre em `BPRECO2 ≈ BPRECO1`, divergente do
+    coeficiente `.82/.88` usado no campo equivalente de `fGravaPreco` (não portado nesta versão).
+    Replicado literalmente sem "corrigir" para `.82/.88`, já que a Fase 2 não confirma qual dos
+    dois é o comportamento correto.
+58. **Passo (b) de `confmatpr.prg` não implementado — segundo eixo de replicação `BNUM=92,
+    BFILIAL=71/63`** (`SincronizacaoTabelaMestreService`, 08b) — a própria Fase 2 marca esse passo
+    como possivelmente redundante com o passo (c) (que varia `BNUM` em vez de `BFILIAL`), sem
+    confirmação. Implementado apenas o passo (c), inequívoco; confirmar com o time de negócio antes
+    de decidir se o passo (b) precisa ser recriado.
+59. **Lista de tabelas replicadas (`71/58/FI/PS`) permanece hardcoded** (08b) — a Fase 2 recomenda
+    extrair para configuração (qualquer nova tabela espelho hoje exige alteração de código-fonte
+    em pelo menos dois arquivos do legado); esta reescrita replicou a lista como constante, sem
+    migrá-la para régua/tabela de configuração — considerar essa extração antes de produção.
 
 ## Como rodar
 
@@ -1066,12 +1125,12 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 448 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 460 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento) compilam sem erro.
-   - **Os 557 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+   - **Os 586 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
-     Financeiro + 129 de Preços/Frete/Parâmetros + 166 de Integrações Externas/RH/Diversos + 55 de
+     Financeiro + 158 de Preços/Frete/Parâmetros + 166 de Integrações Externas/RH/Diversos + 55 de
      Lista de Casamento) — não só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem
      usada nas sessões anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
