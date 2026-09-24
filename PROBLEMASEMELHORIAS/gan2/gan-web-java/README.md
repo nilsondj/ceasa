@@ -298,10 +298,11 @@ Sétimo módulo do pipeline. Baseado em
 Parâmetros Centrais do Sistema (08a: gerador de identificadores e rotação de série fiscal),
 Natureza de Operação/Calendário/CFOP (08d: determinação de CFOP, feriados/dia útil, prazo de
 remessa), o cálculo de frete cobrado do cliente (08c: cascata de tabela, fórmula por item, tipo
-de transporte, portão de cobrança) e a importação de planos/preços de celular (08b, `FCADCEL`/
-`FTABCEL`, "PriceZ"). O motor de recálculo de preço de `FTABPR` (`rtabelaE`/`confmatpr`/
-`gertb_mp`, dentro de 08b) e o fluxo de frete a pagar à transportadora (08c, `FRETES`/`TCTP`)
-ficam fora, ver abaixo.
+de transporte, portão de cobrança), o núcleo do frete a pagar à transportadora (08c, `FRETES` —
+fechamento de cabeçalho, rateio por cubagem, efetivação) e a importação de planos/preços de
+celular (08b, `FCADCEL`/`FTABCEL`, "PriceZ"). O motor de recálculo de preço de `FTABPR`
+(`rtabelaE`/`confmatpr`/`gertb_mp`, dentro de 08b) e a parte financeira/contábil do frete a pagar
+(08c, `TCTP`/contabilização/CT-e) ficam fora, ver abaixo.
 
 **Implementado (08a — Parâmetros Centrais):**
 - `ParametroFilial` (SPARAMTO, escopo mínimo) e `ContadorSequencia` (simula uma {@code SEQUENCE}
@@ -343,6 +344,18 @@ ficam fora, ver abaixo.
   transportadora cobrando na entrega, bloqueio de venda com frete em filial com equipamento fiscal
   (ECF/NFC-e/MFE/SAT), e validação de valor mínimo informado
 - API REST: determinação de tipo de transporte, decisão de cobrança, cálculo de frete do pedido
+
+**Implementado (08c — Frete a Pagar à Transportadora, `FRETES`, opção "MANUAL"/`trans1_1`):**
+- `FechamentoFaturaFreteService` — validações de cabeçalho (vencimento futuro só na 1ª vez e
+  sempre dentro de 31 dias, quantidade de conhecimentos/valor obrigatórios) e a condição composta
+  de "somente consulta" (`isSomenteConsulta`), replicada literalmente do trecho de `trans1_1`
+- `ReconciliacaoTotaisFaturaService` — totais oficiais da fatura são sempre o maior valor entre o
+  gravado e o recalculado a partir dos conhecimentos, equivalente a `sffillDoccobArray()`
+- `RateioFreteService` — rateio proporcional por cubagem entre as notas da fatura, com a última
+  nota absorvendo o resíduo de arredondamento, equivalente a `frateioFrete()`
+- `GeracaoTituloFreteService` — transição de estado de efetivação da fatura (gera só na primeira
+  vez, reabertura só atualiza), equivalente ao trecho de confirmação de `trans1_1`
+- API REST: validação de cabeçalho, reconciliação de totais, rateio, efetivação
 
 **Implementado (08b — Tabela de Celular, `FCADCEL`/`FTABCEL`):**
 - `ImportacaoPlanoCelularService`/`ValidacaoImportacaoPlanoService` — importação "tudo ou nada" do
@@ -399,13 +412,17 @@ completa):
   portados — `ImportacaoPlanoCelularService`/`ImportacaoPrecoCelularService` assumem que a linha já
   chegou estruturada. O decremento de saldo de rebate em si (`DadosNfCel`, faturamento de venda de
   celular) também não é portado — só o gatilho de desativação a partir do saldo já esgotado.
-- Dentro de 08c: o fluxo completo de frete a pagar à transportadora (`FRETES`/`TCTP`/CT-e,
-  fatura, rateio, contabilização — um domínio financeiro à parte, comparável em porte ao módulo
-  Financeiro), o "frete contábil" segregado por IFRS 15 (`CalcFret_IFRS15`, mesma fórmula mas
+- Dentro de 08c: a validação de CT-e contra `FR_CTE`/`FR_CTE_NF`/`E_NF_NFE`, o bloqueio PPM767 de
+  CNPJ do tomador divergente, a geração real do título em `TCTP` e a contabilização
+  (`pegaid("TCHAVESAP")`/`CONTAB_PRE`/`contabiliza` — exigiria um módulo de contas a pagar/
+  contabilidade não modelado nesta reescrita), a sincronização com romaneio (`TFRETROM`), o
+  registro de Livro Fiscal (`Reg_NF_Ent_LF`), as demais opções do menu `TRANS1` (automática,
+  fatura de carreteiros, entrada automática, integração TMS — `trans1_2` a `trans1_5`), o "frete
+  contábil" segregado por IFRS 15 (`CalcFret_IFRS15`, mesma fórmula do frete cobrado do cliente mas
   gatilho e campos próprios), a agregação de itens de "conjunto"/kit e o rateio proporcional para
-  pedidos de revenda no cálculo por item, o prompt de múltiplas remessas, e `gi_rel_os.prg`
-  (extração de agenda de instalação de serviço GI — tema distinto, sem relação real com cálculo de
-  frete apesar do nome do documento de origem)
+  pedidos de revenda no cálculo do frete cobrado do cliente por item, o prompt de múltiplas
+  remessas, e `gi_rel_os.prg` (extração de agenda de instalação de serviço GI — tema distinto, sem
+  relação real com cálculo de frete apesar do nome do documento de origem)
 - `SNOP` (Natureza de Operação) e `CALENDARIO`/`EVENTO_DT` (calendário de coleta/entrega) — a
   Fase 2 não encontrou nenhuma tela de manutenção nem nenhum consumidor de regra de negócio para
   nenhuma das duas tabelas; não há comportamento ativo confirmado para portar (ver decisão de
@@ -862,6 +879,13 @@ completa):
 47. **Semântica exata de `PlanoCelular->tecel`** (`ETECEL`, 08b) — só o nome e o domínio `S/N`
     foram confirmados no código-fonte; o significado de negócio não está documentado em lugar
     algum do legado. Precisa de confirmação com o time de negócio de celular antes de produção.
+48. **Condição de "somente consulta" da fatura de frete não centralizada** (08c,
+    `FechamentoFaturaFreteService#isSomenteConsulta`) — a própria Fase 2 recomendou mapear a
+    máquina de estados completa antes de reimplementar (`ABERTA`→`EFETIVADA`), já que a condição
+    real do legado combina 4 flags independentes (`tctp->tpbaix`, `fretes->tftctp`,
+    `fretes->tfflagctb`, bloqueio de lançamento tardio). Esta reescrita replica a condição composta
+    tal como está; consolidar num estado único explícito é uma refatoração recomendada, mas não
+    feita aqui para não alterar semântica sem confirmação do time de negócio.
 
 ## Como rodar
 
@@ -871,12 +895,12 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 389 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 403 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos) compilam sem erro.
-   - **Os 477 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+   - **Os 502 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
-     Financeiro + 104 de Preços/Frete/Parâmetros + 166 de Integrações Externas/RH/Diversos) — não
+     Financeiro + 129 de Preços/Frete/Parâmetros + 166 de Integrações Externas/RH/Diversos) — não
      só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões
      anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
