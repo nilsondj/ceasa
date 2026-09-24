@@ -103,6 +103,16 @@ public class SecurityConfig {
                         // docs-claude/business-rules/10d-rh-ponto-eletronico-pontos-vendedor.md.
                         .requestMatchers("/api/rh/pontos-vendedor/**")
                             .hasAnyRole("VENDEDOR", "GERENTE", "ADMIN")
+                        // Liberação de hora extra fora da janela de tolerância e o expurgo físico
+                        // de marcações exigem papel de gerência (substituindo a lista hardcoded de
+                        // grupos do legado — ver LiberacaoHeService). A checagem de acesso/consulta
+                        // e a autoliberação dentro da janela de tolerância ficam abertas a qualquer
+                        // funcionário autenticado, já que o TAC se aplica a todo o quadro, não só a
+                        // um papel de negócio específico.
+                        .requestMatchers(HttpMethod.POST, "/api/rh/ponto/liberacoes-he/gerente",
+                                "/api/rh/ponto/marcacoes/expurgo")
+                            .hasAnyRole("GERENTE", "ADMIN")
+                        .requestMatchers("/api/rh/ponto/**").authenticated()
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();

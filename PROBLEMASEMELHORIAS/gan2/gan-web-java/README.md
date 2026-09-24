@@ -371,9 +371,10 @@ importação de retorno de RPS/NFS-e `NFEIMPORTA`), o fluxo de aprovação de Ci
 Normativos (10c, `CARQNORMA`), o motor de filtro de extração de dados de marketing/CRM (10c,
 `EXTPESQ`) e o saldo de estoque de terceiros/consignação (10b, `ETERCMOV`/`ETERC`, fechando as
 quatro partes de 10b) e a campanha de marketing vinculada a certificado de garantia (10c,
-`EDADOSINP`) e o extrato de pontos de campanha do vendedor (10d, `RHVEND` — Match Point/Sony/
-Clube). Devolução ao fornecedor, a ficha física WMS, o restante de 10c
-(`FCORREIO`/`EFABRIC`/`FOPECEL`/`CTRLARQM`) e o TAC/ponto eletrônico de 10d ficam fora, ver abaixo.
+`EDADOSINP`), o extrato de pontos de campanha do vendedor (10d, `RHVEND` — Match Point/Sony/
+Clube) e o controle de ponto eletrônico/TAC (10d, `RHPONTO`/`RHLIBTAC`), fechando as duas partes
+de 10d. Devolução ao fornecedor, a ficha física WMS e o restante de 10c
+(`FCORREIO`/`EFABRIC`/`FOPECEL`/`CTRLARQM`) ficam fora, ver abaixo.
 
 **Implementado:**
 - `FichaTecnica` (EATEC/EATEC_R, unificadas numa única tabela com flag `arquivada`) e `LogFicha`
@@ -429,6 +430,23 @@ Clube). Devolução ao fornecedor, a ficha física WMS, o restante de 10c
   saldo disponível, equivalente ao lançamento de `gan_abce.prg` e à unificação dos dois caminhos
   de débito de `gan_23f.prg`/`AtuMatchPoint`
 - API REST: consulta de saldo, lançamento de ganho, baixa manual, débito
+- `SujeitoTacService`/`AcessoTacService` — precedência filial→funcionário→cargo para decidir se um
+  funcionário está sujeito ao controle de ponto, e o gate de acesso completo (sujeição →
+  afastamento com prioridade → consistência de marcações), equivalentes a
+  `TAC_Funcionario_Sujeito`/`TAC_Sistema_Liberado`
+- `ImportacaoMarcacaoService` — núcleo de `TAC_ImportarPonto`: ignora chave exata já existente,
+  marca `descartada` dentro da janela de proximidade configurável (sem nunca rejeitar a marcação),
+  processa exclusão por chave exata
+- `ConsistenciaPontoService` — `TAC_PontoOK`: checagem par/ímpar de marcações (replicada
+  literalmente, ver correção deliberada abaixo), intervalo mínimo de almoço, cálculo de jornada
+  (incluindo tempo corrido sem marcação de saída), autoliberação de hora extra dentro da janela de
+  tolerância, exigência de liberação `HEX` fora dela
+- `LiberacaoHeService` — liberação de hora extra (autoliberação e liberação por gerente), com
+  trilha de auditoria (`LogLiberacaoHe`)
+- `ExpurgoMarcacaoService` — expurgo físico de marcações com mais de 30 dias, equivalente a
+  `TAC_LimparMarcacoes`
+- API REST: verificação de acesso, importação de marcação, autoliberação e liberação de hora
+  extra por gerente, expurgo de marcações antigas
 
 **Correção deliberada em relação ao legado (achado 🟡 da Fase 2, §7.2)**: o legado tem cinco
 caminhos de código independentes que arquivam uma ficha, e um deles (saída física da rua D via
@@ -490,6 +508,16 @@ tem uma via de "sobra" para `HPUS_NATAL` que na prática não impede saldo negat
 Esta reescrita substitui os dois por um único método, `debitarPontos`, que sempre valida saldo
 suficiente antes de debitar — não há mais um caminho "sem gate" coexistindo com um "com gate".
 
+**Replicação literal não corrigida em `ConsistenciaPontoService` (10d, ponto de validação humana #3
+da Fase 2)**: o legado testa `mod(len(aMarcacao),2)=0` para decidir o bloqueio "Marcacao de
+entrada/retorno nao localizada" — o comentário e a mensagem de tela sugerem que a intenção é
+bloquear quando a contagem de marcações do dia é **ímpar**, mas a expressão como está no código
+bloqueia quando é **par**. A própria Fase 2 não conseguiu confirmar qual dos dois é o comportamento
+correto sem um ambiente de teste real. Ao contrário dos casos anteriores desta reescrita, aqui **não
+foi aplicada nenhuma correção**: o código replica a expressão tal como está (bloqueia contagem par),
+porque "corrigir" sem confirmação fabricaria um comportamento nunca validado — ver decisão de design
+abaixo.
+
 **Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
 completa):
 - Devolução de Compra ao Fornecedor (`PDEVCOMP`/`PDEVCOMPITENS`/`PDEVFICHAT`) — depende de cálculo
@@ -519,10 +547,14 @@ completa):
   sincronização de Lista de Casamento (os outros dois gatilhos que geravam log no legado) ainda
   não estão portados. A "divulgação" de uma norma aprovada (`CDIVULGA`, texto livre sem
   estrutura) também não é modelada.
-- TAC/ponto eletrônico (`RHPONTO`/`RHLIBTAC`) — inclui uma checagem de paridade em `TAC_PontoOK`
-  que a própria Fase 2 não conseguiu confirmar como correta ou invertida sem um ambiente de teste
-  real; se portada no futuro, deve replicar o comportamento legado literalmente, não "corrigir" a
-  suspeita sem confirmação
+- Dentro de TAC/ponto eletrônico: o parsing do layout posicional dos arquivos `pt*.txt`/
+  `tac_cadcargo*.txt`/`tac_afastamentos*.txt` (`ImportacaoMarcacaoService` assume que a linha já
+  chegou estruturada, mesmo padrão de `ImportacaoRpsService`); a gate global de habilitação por
+  régua (`_rh_tac`/`TAC_Habilitada`) e sua tela de configuração (`TAC_Config_Geral`); o CRUD
+  completo de `RHCADCARGO`/`RHCFGTAC` (só o subconjunto de campos usados na validação foi
+  modelado); as telas de consulta/dashboard (`monitor_tac`/`simulador_tac`) e o ajuste manual de
+  marcação (`TAC_VerPonto`); a importação de cargos/afastamentos em lote a partir de arquivo
+  (`TAC_ImportarCargos`/`TAC_ImportarAfastamentos`)
 - `RHVENDED` (vigência de vendedor/linha/tabela) e a apuração automática de pontos — `mpoint.prg`
   está morto desde 2007 (`quit` logo na entrada) e seu sucessor `campanha_apur.prg` grava em
   `FVENDPTS`, não em `RHVEND` (desconexão documentada, ver decisão de design abaixo); nenhum dos
@@ -690,6 +722,21 @@ completa):
     numa tabela diferente, `FVENDPTS`. Esta reescrita só cobre o que grava em `RHVEND`; decidir
     com o time de RH/campanhas se `FVENDPTS` deve alimentar `SaldoPontosVendedor` também, ou se são
     dois saldos legitimamente independentes.
+39. **Checagem par/ímpar de marcações possivelmente invertida** (`ConsistenciaPontoService`) —
+    replicada literalmente do código legado (bloqueia contagem **par**), não da intenção descrita
+    no comentário/mensagem (que sugere bloquear **ímpar**). Validar com quem opera o TAC hoje qual
+    dos dois comportamentos é o real antes de produção — ver correção deliberada (não aplicada)
+    acima.
+40. **Cargo sem `ConfiguracaoTac` associada libera silenciosamente** (`ConsistenciaPontoService`) —
+    replica o comportamento do legado (`TAC_PontoOK` sem `aParamTAC` não entra no bloco de
+    validação e retorna liberado por padrão); confirmar se isso é aceitável ou se deveria ser erro
+    de configuração bloqueante.
+41. **Autoliberação de hora extra pelo próprio funcionário** (`LiberacaoHeService#autoliberar`)
+    dentro da janela de tolerância (`intervaloAutoliberacaoSegundos`) não exige aprovação de
+    terceiro, replicando o autoatendimento do legado — confirmar com RH se é intencional.
+42. **Expurgo físico de marcações após 30 dias, sem arquivamento** (`ExpurgoMarcacaoService`) —
+    replica a política agressiva do legado; confirmar requisito legal/trabalhista de retenção antes
+    de manter esse mesmo prazo no sistema novo.
 
 ## Como rodar
 
@@ -699,12 +746,12 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 295 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 324 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos) compilam sem erro.
-   - **Os 370 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+   - **Os 398 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
-     Financeiro + 43 de Preços/Frete/Parâmetros + 120 de Integrações Externas/RH/Diversos) — não
+     Financeiro + 43 de Preços/Frete/Parâmetros + 148 de Integrações Externas/RH/Diversos) — não
      só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões
      anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
