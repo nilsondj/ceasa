@@ -98,6 +98,11 @@ public class SecurityConfig {
                         // Encantamento do Cliente) — ver
                         // docs-claude/business-rules/10c-crm-correios-normativos-diversos.md.
                         .requestMatchers("/api/crm/**").hasAnyRole("GERENTE", "ADMIN")
+                        // Pontos de campanha do vendedor (Match Point/Sony/Clube) são consultados e
+                        // debitados no fluxo normal de PDV pelo próprio vendedor — ver
+                        // docs-claude/business-rules/10d-rh-ponto-eletronico-pontos-vendedor.md.
+                        .requestMatchers("/api/rh/pontos-vendedor/**")
+                            .hasAnyRole("VENDEDOR", "GERENTE", "ADMIN")
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();

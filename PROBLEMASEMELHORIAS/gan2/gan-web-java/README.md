@@ -371,8 +371,9 @@ importação de retorno de RPS/NFS-e `NFEIMPORTA`), o fluxo de aprovação de Ci
 Normativos (10c, `CARQNORMA`), o motor de filtro de extração de dados de marketing/CRM (10c,
 `EXTPESQ`) e o saldo de estoque de terceiros/consignação (10b, `ETERCMOV`/`ETERC`, fechando as
 quatro partes de 10b) e a campanha de marketing vinculada a certificado de garantia (10c,
-`EDADOSINP`). Devolução ao fornecedor, a ficha física WMS, o restante de 10c
-(`FCORREIO`/`EFABRIC`/`FOPECEL`/`CTRLARQM`) e o sub-tema 10d (RH) ficam fora, ver abaixo.
+`EDADOSINP`) e o extrato de pontos de campanha do vendedor (10d, `RHVEND` — Match Point/Sony/
+Clube). Devolução ao fornecedor, a ficha física WMS, o restante de 10c
+(`FCORREIO`/`EFABRIC`/`FOPECEL`/`CTRLARQM`) e o TAC/ponto eletrônico de 10d ficam fora, ver abaixo.
 
 **Implementado:**
 - `FichaTecnica` (EATEC/EATEC_R, unificadas numa única tabela com flag `arquivada`) e `LogFicha`
@@ -423,6 +424,11 @@ quatro partes de 10b) e a campanha de marketing vinculada a certificado de garan
   garantia/serviço estendido, equivalente a `GravaGY()` e `sCheckVigencia()`, com a correção de
   nomenclatura do campo `MNSU` (na verdade o certificado de garantia, não um NSU de pagamento)
 - API REST: registro de campanha, consulta por certificado, expiração automática por vigência
+- `SaldoPontosVendedor`/`PontosVendedorService` — extrato de pontos de campanha do vendedor
+  (`RHVEND`), com lançamento manual de ganho e um único método de débito sempre validado contra
+  saldo disponível, equivalente ao lançamento de `gan_abce.prg` e à unificação dos dois caminhos
+  de débito de `gan_23f.prg`/`AtuMatchPoint`
+- API REST: consulta de saldo, lançamento de ganho, baixa manual, débito
 
 **Correção deliberada em relação ao legado (achado 🟡 da Fase 2, §7.2)**: o legado tem cinco
 caminhos de código independentes que arquivam uma ficha, e um deles (saída física da rua D via
@@ -475,6 +481,15 @@ achado 🔴 da Fase 2 de possível cálculo incorreto de `RVAL` no cancelamento 
 sempre recalculável a partir dos movimentos — não há incremento/decremento a aplicar sobre um
 valor já persistido, então essa classe de bug não pode ocorrer aqui por construção.
 
+**Correção estrutural deliberada em `PontosVendedorService` (10d, achado 🔴 da Fase 2, §2.5, ponto
+de validação humana #6)**: o legado tem dois caminhos de código independentes que debitam
+`HPUSADO` — Caminho A (`gan_23f.prg:27162-27187`, disparado ao imprimir a NF), que checa saldo mas
+tem uma via de "sobra" para `HPUS_NATAL` que na prática não impede saldo negativo (já que
+`HPGNATAL` nunca é gravado por código ativo); e Caminho B (`AtuMatchPoint`,
+`caixa_lib.prg:19880-19912`, disparado no fechamento do pedido), que **não valida saldo algum**.
+Esta reescrita substitui os dois por um único método, `debitarPontos`, que sempre valida saldo
+suficiente antes de debitar — não há mais um caminho "sem gate" coexistindo com um "com gate".
+
 **Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
 completa):
 - Devolução de Compra ao Fornecedor (`PDEVCOMP`/`PDEVCOMPITENS`/`PDEVFICHAT`) — depende de cálculo
@@ -504,7 +519,14 @@ completa):
   sincronização de Lista de Casamento (os outros dois gatilhos que geravam log no legado) ainda
   não estão portados. A "divulgação" de uma norma aprovada (`CDIVULGA`, texto livre sem
   estrutura) também não é modelada.
-- Sub-tema 10d (RH — ponto eletrônico/pontos de vendedor)
+- TAC/ponto eletrônico (`RHPONTO`/`RHLIBTAC`) — inclui uma checagem de paridade em `TAC_PontoOK`
+  que a própria Fase 2 não conseguiu confirmar como correta ou invertida sem um ambiente de teste
+  real; se portada no futuro, deve replicar o comportamento legado literalmente, não "corrigir" a
+  suspeita sem confirmação
+- `RHVENDED` (vigência de vendedor/linha/tabela) e a apuração automática de pontos — `mpoint.prg`
+  está morto desde 2007 (`quit` logo na entrada) e seu sucessor `campanha_apur.prg` grava em
+  `FVENDPTS`, não em `RHVEND` (desconexão documentada, ver decisão de design abaixo); nenhum dos
+  dois é portado nesta versão
 - Rotinas administrativas sem trilha de auditoria (`edita_serie_ficha()`, `deleta_ficha_aprov()`,
   inserção manual livre em `EATEC_LOG`) — a Fase 2 marcou como achado de compliance, não como
   comportamento a replicar
@@ -661,6 +683,13 @@ completa):
     chamada e o percentual fixo `0.8537` são conhecidos). Antes de portar este cálculo, é preciso
     uma leitura dedicada de `RateioCredito()` para confirmar a fórmula real, não assumir uma
     interpolação linear simples por semelhança de nome.
+38. **`RHVEND` desconectado da apuração automática** (`PontosVendedorService`) — de código ativo
+    localizado pela Fase 2, só o lançamento manual (`HPSONY`/`HPCLUBELG`/`HPBXMANUAL`, via
+    `gan_abce.prg`) e o débito no PDV (`HPUSADO`) gravam em `RHVEND`; o motor de apuração
+    automática por campanha (`campanha_apur.prg`, sucessor do `mpoint.prg` morto desde 2007) grava
+    numa tabela diferente, `FVENDPTS`. Esta reescrita só cobre o que grava em `RHVEND`; decidir
+    com o time de RH/campanhas se `FVENDPTS` deve alimentar `SaldoPontosVendedor` também, ou se são
+    dois saldos legitimamente independentes.
 
 ## Como rodar
 
@@ -670,12 +699,12 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 290 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 295 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos) compilam sem erro.
-   - **Os 363 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+   - **Os 370 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
-     Financeiro + 43 de Preços/Frete/Parâmetros + 113 de Integrações Externas/RH/Diversos) — não
+     Financeiro + 43 de Preços/Frete/Parâmetros + 120 de Integrações Externas/RH/Diversos) — não
      só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões
      anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
