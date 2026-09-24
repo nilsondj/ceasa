@@ -294,10 +294,12 @@ completa):
 
 Sétimo módulo do pipeline. Baseado em
 [`docs-claude/business-rules/08-precos-frete-parametros-indice.md`](../docs-claude/business-rules/08-precos-frete-parametros-indice.md)
-(+ 08a, 08d) — mesmo princípio de **profundidade sobre amplitude**: esta versão cobre Parâmetros
-Centrais do Sistema (08a: gerador de identificadores e rotação de série fiscal) e Natureza de
-Operação/Calendário/CFOP (08d: determinação de CFOP, feriados/dia útil, prazo de remessa). Tabela
-de preço/celular (08b) e cálculo de frete/agendamento (08c) ficam fora, ver abaixo.
+(+ 08a, 08c, 08d) — mesmo princípio de **profundidade sobre amplitude**: esta versão cobre
+Parâmetros Centrais do Sistema (08a: gerador de identificadores e rotação de série fiscal),
+Natureza de Operação/Calendário/CFOP (08d: determinação de CFOP, feriados/dia útil, prazo de
+remessa) e o cálculo de frete cobrado do cliente (08c: cascata de tabela, fórmula por item, tipo
+de transporte, portão de cobrança). Tabela de preço/celular (08b) e o fluxo de frete a pagar à
+transportadora (08c, `FRETES`/`TCTP`) ficam fora, ver abaixo.
 
 **Implementado (08a — Parâmetros Centrais):**
 - `ParametroFilial` (SPARAMTO, escopo mínimo) e `ContadorSequencia` (simula uma {@code SEQUENCE}
@@ -326,6 +328,20 @@ de preço/celular (08b) e cálculo de frete/agendamento (08c) ficam fora, ver ab
 - API REST: consulta/geração de ID, cálculo de próxima série, cadastro de parâmetro de filial,
   determinação de CFOP (venda e movimento), verificação de feriado/dia útil, prazo de remessa
 
+**Implementado (08c — Cálculo de Frete Cobrado do Cliente):**
+- `TabelaFreteService` — cascata de 4 níveis de busca em `ETABFRETE` (filial/tabela específica →
+  curingas), equivalente a `ExisteTabelaFrete()`
+- `CalcFreteService` — fórmula de frete por item (percentual sobre valor com arredondamento
+  intermediário, ou mínimo por unidade quando não há percentual, sempre com piso do mínimo) e soma
+  por pedido, equivalente a `CalcFret()`
+- `DeterminacaoTipoTransporteService` — Frota Própria/Terceira Courier/Terceira Transportada,
+  equivalente a `FindTipTransp()` (replicação literal da assimetria FTC/FTT, ver correção
+  deliberada abaixo)
+- `DeterminacaoCobrancaFreteService` — portão de decisão de `VrfFrete()`: isenção BNDES, alerta de
+  transportadora cobrando na entrega, bloqueio de venda com frete em filial com equipamento fiscal
+  (ECF/NFC-e/MFE/SAT), e validação de valor mínimo informado
+- API REST: determinação de tipo de transporte, decisão de cobrança, cálculo de frete do pedido
+
 **Correções deliberadas em relação ao legado:**
 - O caminho legado usava `RLock()` num laço de espera indefinida, sem timeout (achado 🔴 da
   Fase 2). Aqui o lock pessimista via JPA usa o timeout padrão do banco/driver.
@@ -340,10 +356,23 @@ de preço/celular (08b) e cálculo de frete/agendamento (08c) ficam fora, ver ab
   usa uma tabela de decisão com chave única `(tipoMovimento, comSubstituicaoTributaria)` — essa
   classe de bug é estruturalmente impossível de reproduzir nesse desenho.
 
+**Replicação literal não corrigida em `DeterminacaoTipoTransporteService` (08c)**: a classificação
+FTC vs. FTT de `FindTipTransp()` é assimétrica entre os dois ramos (transportadora do item
+encontrada em `ECIDENTCEP` → FTC; transportadora de retirada encontrada em `SCADGER` → FTT, o
+oposto) — a própria Fase 2 marcou como "validação humana recomendada", não como bug confirmado, por
+isso a assimetria é replicada tal como está, não "corrigida" por suposição.
+
 **Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
 completa):
 - Tabela de preço/celular (08b — inclui outro achado 🔴 de aprovação automática sem alçada,
-  `rtabelaE`) e cálculo de frete/agendamento (08c)
+  `rtabelaE`)
+- Dentro de 08c: o fluxo completo de frete a pagar à transportadora (`FRETES`/`TCTP`/CT-e,
+  fatura, rateio, contabilização — um domínio financeiro à parte, comparável em porte ao módulo
+  Financeiro), o "frete contábil" segregado por IFRS 15 (`CalcFret_IFRS15`, mesma fórmula mas
+  gatilho e campos próprios), a agregação de itens de "conjunto"/kit e o rateio proporcional para
+  pedidos de revenda no cálculo por item, o prompt de múltiplas remessas, e `gi_rel_os.prg`
+  (extração de agenda de instalação de serviço GI — tema distinto, sem relação real com cálculo de
+  frete apesar do nome do documento de origem)
 - `SNOP` (Natureza de Operação) e `CALENDARIO`/`EVENTO_DT` (calendário de coleta/entrega) — a
   Fase 2 não encontrou nenhuma tela de manutenção nem nenhum consumidor de regra de negócio para
   nenhuma das duas tabelas; não há comportamento ativo confirmado para portar (ver decisão de
@@ -787,6 +816,11 @@ completa):
     (`FCOMISPOS/PRE`, `FVPCPOS/PRE`, `FADMFIX`, etc., vários com nomes truncados cujo significado
     exato a Fase 2 não conseguiu confirmar) ficam de fora até uma leitura dedicada de `ganlib2.prg`
     confirmar seus usos reais.
+45. **Assimetria FTC/FTT em `DeterminacaoTipoTransporteService`** (08c) — a própria Fase 2 marcou
+    como "validação humana recomendada" a lógica invertida entre os dois ramos de
+    `FindTipTransp()` (achar em `ECIDENTCEP` → FTC num ramo, achar em `SCADGER` → FTT no outro).
+    Confirmar com o time de logística se é intencional antes de produção; ver correção deliberada
+    (não aplicada) acima.
 
 ## Como rodar
 
@@ -796,12 +830,12 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 348 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 364 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos) compilam sem erro.
-   - **Os 416 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+   - **Os 442 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
-     Financeiro + 43 de Preços/Frete/Parâmetros + 166 de Integrações Externas/RH/Diversos) — não
+     Financeiro + 69 de Preços/Frete/Parâmetros + 166 de Integrações Externas/RH/Diversos) — não
      só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões
      anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
