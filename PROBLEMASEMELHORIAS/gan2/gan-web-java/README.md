@@ -686,10 +686,11 @@ completa):
 
 Nono e último módulo do pipeline. Baseado em
 [`docs-claude/business-rules/11-lista-casamento-indice.md`](../docs-claude/business-rules/11-lista-casamento-indice.md)
-(+ 11a) — com este módulo, os 12 de 12 domínios de dados mapeados na Fase 1 têm alguma cobertura de
-Fase 3. Esta versão cobre o núcleo do ciclo de vida (11a): cadastro de lista, autorização de
-faturamento (AF) de item e bloqueio/desbloqueio. Ficha de Homologação de Produto/Código de Barras
-(11c) e integração com o site/fila de status (11b) ficam fora, ver abaixo.
+(+ 11a, 11c) — com este módulo, os 12 de 12 domínios de dados mapeados na Fase 1 têm alguma
+cobertura de Fase 3. Esta versão cobre o núcleo do ciclo de vida (11a: cadastro de lista,
+autorização de faturamento de item, bloqueio/desbloqueio) e o workflow de aprovação da Ficha de
+Homologação de Produto e a resolução de Código de Barras (11c). Integração com o site/fila de
+status (11b) fica fora, ver abaixo.
 
 **Implementado (11a — Ciclo de Vida):**
 - `ListaCasamento`/`ItemListaCasamento` (`LSTCOBS`/`LSTCASAM`) — cabeçalho e item, com `NTAB="LC"`
@@ -719,16 +720,53 @@ faturamento (AF) de item e bloqueio/desbloqueio. Ficha de Homologação de Produ
 - API REST: validação de cadastro de lista, validação/efetivação/cancelamento de AF, validação de
   devolução
 
-**Correção deliberada em relação ao legado**: esta reescrita **não** recalcula saldo/crédito da
-lista localmente a partir da soma dos itens — `ListaCasamento` não tem nenhum campo de saldo. A
-Fase 2 confirma que `LSTCASAM` deixou de ser a fonte de verdade para essa pergunta de negócio há
-tempo (arquitetura de duas camadas, GC como serviço externo); modelar um cálculo local
-reproduziria uma arquitetura já abandonada em produção.
+**Implementado (11c — Ficha de Homologação de Produto e Código de Barras):**
+- `AprovacaoFichaHomologacaoService` — as quatro aprovações (Comercial/Cadastro/Financeira/
+  Contábil) de `est1_2()` (`xmn==6`), incluindo a regra de que a aprovação Contábil só é
+  obrigatória quando o produto é elegível ao incentivo fiscal "MP do Bem"; autorização por
+  papel/grupo em vez da lista de logins hardcoded do legado (ver correção deliberada abaixo);
+  `FichaHomologacao#prontaParaEfetivacao()` replica o gate de vendibilidade de `ganlib6.prg:5377`
+- `CubagemService` — hierarquia de fallback consistente entre `apura_cub_estoque.prg`/`checkcub.prg`:
+  dimensão física de `MAT` tem prioridade, `EFHPROD->HCUB2` só é usado quando a dimensão física é
+  exatamente zero
+- `ResolucaoEanService` — equivalente a `Retorna_EAN()`: resolve `CODBAR` (comercial) vs. `CBARRA`
+  (original do fabricante) conforme reetiquetagem (`CREETIQ`) e contexto (EDI de pedido de compra
+  usa sempre o original)
+- `CadastroRegistroCodigoBarrasService` — equivalente a `cadcodbar()`: bloqueio total sob MDM,
+  três checagens de unicidade independentes (produto/EAN/EAN Fast Shop), precedência de
+  `CODBARFS` sobre `CODBAR` quando divergem, geração de EAN interno reaproveitando o algoritmo
+  correto já corrigido em `CodigoBarrasService` (módulo Catálogo)
+- API REST: aprovação de ficha, cadastro de código de barras, resolução de EAN
+
+**Correções deliberadas em relação ao legado:**
+- Esta reescrita **não** recalcula saldo/crédito da lista localmente a partir da soma dos itens —
+  `ListaCasamento` não tem nenhum campo de saldo. A Fase 2 confirma que `LSTCASAM` deixou de ser a
+  fonte de verdade para essa pergunta de negócio há tempo (arquitetura de duas camadas, GC como
+  serviço externo); modelar um cálculo local reproduziria uma arquitetura já abandonada em
+  produção.
+- `AprovacaoFichaHomologacaoService` usa exclusivamente autorização por papel/grupo (resolvida por
+  quem chama) — nunca a lista de logins hardcoded do legado (`"MARIE_"`,
+  `"MARIE_JULIO_MILTONS_TAKASHI_"`), apesar de essa mesma limpeza já ter sido tentada e deixada
+  incompleta no próprio código-fonte (comentário `SR9226138`).
+- `CadastroRegistroCodigoBarrasService#gerarEanFastShop` reaproveita `CodigoBarrasService` do
+  módulo Catálogo (já corrigida numa sessão anterior): o legado usa `digean()`, uma função com bug
+  de checksum documentado no próprio comentário do autor ("a funcao DIGEAN esta errada!"), tanto
+  para gerar quanto para validar o EAN interno — nunca `digean2()`, a versão corrigida que existe
+  ao lado. Esta reescrita nunca replica `digean()`.
 
 **Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
 completa):
-- Ficha de Homologação de Produto (`EFHPROD`) e Código de Barras (`ECADBAR`, 11c) — workflow de
-  aprovação, cubagem, resolução `CODBAR`/`CBARRA`/`CODBARFS`
+- Dentro de 11c: as três rotinas de expurgo divergentes de ficha não aprovada (`ean_correio.prg`
+  30 dias, `cpmail.prg` Etapa 06 35 dias — rótulo do código diz "10 dias", `cpmail.prg` Etapa 11 60
+  dias — nenhuma das três considera `HAP_CAD`/`HAP_CON` na decisão) — a própria Fase 2 marca a
+  escolha do critério "correto" como pendente de decisão de negócio, não implementada aqui para
+  não fabricar uma resposta; o efeito colateral da aprovação Financeira sobre exceções de ICMS
+  pendentes em `FICM_EXC` (módulo Catálogo, fora do escopo desta classe); a criação real do
+  registro em `MAT`/`ECADMAT` quando a ficha fica pronta (`FichaHomologacao#prontaParaEfetivacao()`
+  só expõe o gate — a integração com `Produto`, módulo Catálogo, fica para quem orquestrar os dois
+  módulos); o acoplamento de `HLOGAP_F` (parsing de data por posição de caractere) com a geração
+  de SPED/SAFX; a coleta física de EAN via tela interativa (`ean_coleta.prg`) e a exportação para
+  o sistema de inventário (`cadean.prg`)
 - Integração com o site e fila de status (`LSTSTATUS`, 11b) — inclui o achado 🔴 da Fase 2 de que
   `GeraStatusAF()` marca "enviado" mesmo quando o envio falha, e o retry foi desativado de
   propósito; corrigir essa lacuna exigiria a fila de mensageria real, não modelada aqui
@@ -961,6 +999,14 @@ completa):
     (`reimpaf()`). Esta reescrita modela um único valor, seguindo o mecanismo com código de
     leitura/escrita ativo; confirmar com o time de negócio se os dois sentidos são de fato o mesmo
     estado antes de produção.
+51. **Critério de expurgo de ficha de homologação não aprovada não escolhido** (11c) — três
+    rotinas divergentes no legado (30/35/60 dias, condições de aprovação diferentes, nenhuma
+    considera `HAP_CAD`/`HAP_CON`); decidir com o time de Cadastro/Fiscal qual critério vira a
+    política única da reescrita antes de implementar o expurgo.
+52. **Ordem de aprovação da Ficha de Homologação não imposta** (`AprovacaoFichaHomologacaoService`,
+    11c) — replicada como paralela (qualquer aprovador autorizado pode agir a qualquer momento),
+    igual ao legado; confirmar com Cadastro/Fiscal se a ordem "Comercial → Financeiro → Cadastro →
+    Contábil" deveria ser imposta antes de produção.
 
 ## Como rodar
 
@@ -970,12 +1016,12 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 422 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 435 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento) compilam sem erro.
-   - **Os 527 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+   - **Os 549 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
-     Financeiro + 129 de Preços/Frete/Parâmetros + 166 de Integrações Externas/RH/Diversos + 25 de
+     Financeiro + 129 de Preços/Frete/Parâmetros + 166 de Integrações Externas/RH/Diversos + 47 de
      Lista de Casamento) — não só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem
      usada nas sessões anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:

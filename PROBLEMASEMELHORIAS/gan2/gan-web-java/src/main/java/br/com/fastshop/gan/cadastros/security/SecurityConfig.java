@@ -118,6 +118,13 @@ public class SecurityConfig {
                         // telas de vendedor — ver
                         // docs-claude/business-rules/10c-crm-correios-normativos-diversos.md.
                         .requestMatchers("/api/diversos/**").hasAnyRole("LOGISTICA", "GERENTE", "ADMIN")
+                        // Ficha de homologação e código de barras são cadastro de produto
+                        // (aprovação multi-departamental), não atendimento de balcão — mesmo
+                        // papel de /api/catalogo/**. Ver
+                        // docs-claude/business-rules/11c-ficha-homologacao-codigo-barras.md.
+                        .requestMatchers("/api/lista-casamento/fichas-homologacao/**",
+                                "/api/lista-casamento/codigos-barras/**")
+                            .hasAnyRole("CATALOGO", "GERENTE", "ADMIN")
                         // Lista de Casamento é operada por vendedor/atendente no balcão — ver
                         // docs-claude/business-rules/11a-lista-casamento-ciclo-vida.md.
                         .requestMatchers("/api/lista-casamento/**").hasAnyRole("VENDEDOR", "GERENTE", "ADMIN")
