@@ -94,6 +94,10 @@ public class SecurityConfig {
                         // aprovadores técnicos designados, não a qualquer usuário — ver
                         // docs-claude/business-rules/10c-crm-correios-normativos-diversos.md.
                         .requestMatchers("/api/normativos/**").hasAnyRole("GERENTE", "ADMIN")
+                        // Extração de dados de marketing/CRM é operada pelo CEC (Centro de
+                        // Encantamento do Cliente) — ver
+                        // docs-claude/business-rules/10c-crm-correios-normativos-diversos.md.
+                        .requestMatchers("/api/crm/**").hasAnyRole("GERENTE", "ADMIN")
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();

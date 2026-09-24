@@ -367,10 +367,11 @@ sub-temas pequenos e independentes (Assistência Técnica/RMA, Controle de ICMS-
 Consignação, CRM/Normativos, RH). Esta versão cobre o núcleo da Assistência Técnica (10a — máquina
 de estados da ficha técnica), três das quatro partes de 10b (a cascata de PIS/COFINS na entrada
 `PISCOENT`, o controle de recolhimento de ICMS-ST `STCONTROLE`, e o núcleo de negócio da
-importação de retorno de RPS/NFS-e `NFEIMPORTA`) e o fluxo de aprovação de Circulares/Boletins
-Normativos (10c, `CARQNORMA`). Devolução ao fornecedor, a ficha física WMS, `ETERCMOV` (única parte
-restante de 10b), o restante de 10c (EXTPESQ/FCORREIO/LOG_CLI/EDADOSINP/EFABRIC/FOPECEL/CTRLARQM) e
-o sub-tema 10d (RH) ficam fora, ver abaixo.
+importação de retorno de RPS/NFS-e `NFEIMPORTA`), o fluxo de aprovação de Circulares/Boletins
+Normativos (10c, `CARQNORMA`) e o motor de filtro de extração de dados de marketing/CRM (10c,
+`EXTPESQ`). Devolução ao fornecedor, a ficha física WMS, `ETERCMOV` (única parte restante de 10b),
+o restante de 10c (`FCORREIO`/`EDADOSINP`/`EFABRIC`/`FOPECEL`/`CTRLARQM`) e o sub-tema 10d (RH)
+ficam fora, ver abaixo.
 
 **Implementado:**
 - `FichaTecnica` (EATEC/EATEC_R, unificadas numa única tabela com flag `arquivada`) e `LogFicha`
@@ -409,6 +410,9 @@ o sub-tema 10d (RH) ficam fora, ver abaixo.
   Técnicos → Aprovada), equivalente às rotinas `rg_1` a `rg_11`
 - API REST: criação de norma, envio para Excelência Operacional, encaminhamento a aprovadores,
   voto, reabertura para nova edição, atualização de datas de vigência/divulgação
+- `FiltroExtracaoService` — motor de decisão "incluir ou descartar" de extração de pesquisas de
+  marketing/CRM (`EXTPESQ`), equivalente ao núcleo repetido em `extdados.prg`
+- API REST: avaliação de filtro de extração
 
 **Correção deliberada em relação ao legado (achado 🟡 da Fase 2, §7.2)**: o legado tem cinco
 caminhos de código independentes que arquivam uma ficha, e um deles (saída física da rua D via
@@ -433,6 +437,25 @@ igualmente por qualquer caminho), essa lacuna é estruturalmente impossível de 
   hardcoded para o login `"ORLANDO"`) — substituído por um parâmetro de papel/grupo, mesmo padrão
   já usado em `AprovacaoTrocaService` (módulo Trocas).
 
+**Correções deliberadas de 5 dos 8 bugs confirmados no motor de extração `EXTPESQ` (Fase 2, §1.2/
+§1.3)** — `FiltroExtracaoService`:
+- **Bug 1** (canal "U"/Automação nunca selecionável na tela, vendas descartadas silenciosamente)
+  — corrigido pelo desenho do enum `CanalVenda`, que inclui `AUTOMACAO` como valor normal.
+- **Bug 2** (lógica invertida do filtro "Pesquisas Anteriores" com ação "Listar") — a condição
+  de descarte agora é a oposta da de "Não Listar", não a mesma.
+- **Bug 3** (`FVF`/considerar venda futura ignorado nos tipos de Notas de Expedição) — checagem
+  única, sem ramificação por tipo de extração.
+- **Bug 5** (filtro "Pesquisas Anteriores" configurável na tela mas ignorado nos tipos Lista de
+  Casamento/Ocorrências CRM) — corrigido estruturalmente: não há branch por tipo de extração no
+  motor de filtro.
+- **Bug 6** (log de descarte ausente no passe extra de serviços do tipo F) — todo descarte deste
+  motor sempre retorna um motivo, por construção.
+- **Bug 4** (posicionamento residual de cursor `FRSAID` ao gravar `DTENTREGA`) é um bug de acesso
+  a dados físico — evitado por construção, já que o registro candidato é montado por quem chama a
+  partir de uma consulta já resolvida, nunca de um cursor físico reposicionável. Bugs 7 e 8 (rótulo
+  de tela genérico, exclusão de tipo de pesquisa sem checar vínculo em `EXTPESQ`) não foram
+  portados — a Fase 2 já os classifica como de baixo risco/impacto de UX.
+
 **Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
 completa):
 - Devolução de Compra ao Fornecedor (`PDEVCOMP`/`PDEVCOMPITENS`/`PDEVFICHAT`) — depende de cálculo
@@ -448,9 +471,11 @@ completa):
   cálculo em ambiente Oracle, achado 🔴 não confirmado) também fica fora. O levantamento de
   pendências de ST (varredura de `ERENT`/`ERECOMP`) não é portado — `ControleIcmsStService` cobre
   só o ciclo de vida a partir da confirmação de pagamento.
-- Dentro de 10c: `EXTPESQ` (extração de pesquisas de marketing/CRM — a Fase 2 confirma 8 bugs),
-  `FCORREIO` (objetos postais SEDEX/PAC), `EDADOSINP` (campanhas de garantia estendida),
-  `EFABRIC`, `FOPECEL` e `CTRLARQM`/`CTRLARQD` (controle de arquivos EDI-frete). `LOG_CLI` tem o
+- Dentro de 10c: os fluxos completos de `EXTPESQ` (cadastro/agendamento da extração,
+  consolidação por valor mínimo, geração de CSV por fonte de dados real — `FiltroExtracaoService`
+  cobre só o motor de decisão de filtro), `FCORREIO` (objetos postais SEDEX/PAC), `EDADOSINP`
+  (campanhas de garantia estendida), `EFABRIC`, `FOPECEL` e `CTRLARQM`/`CTRLARQD` (controle de
+  arquivos EDI-frete). `LOG_CLI` tem o
   gatilho de bloqueio/desbloqueio implementado no módulo **Cadastros**
   (`LogAlteracaoClienteService`, ver acima) — mudança de status de Pessoa Jurídica e
   sincronização de Lista de Casamento (os outros dois gatilhos que geravam log no legado) ainda
@@ -596,6 +621,12 @@ completa):
     da API de cliente (cadastro, endereço, contatos — que **não** geravam log algum no legado,
     achado 🔴 da Fase 2) continuam fora. Decidir se a reescrita deve ampliar a cobertura antes de
     produção (possivelmente exigido por LGPD).
+35. **Correções do `EXTPESQ` podem mudar a volumetria de campanhas já operacionalizadas**
+    (`FiltroExtracaoService`, ponto de validação humana #1 da Fase 2 para este sub-tema) — os
+    bugs 1/2/3/5 corrigidos aqui alteravam o comportamento real em produção há anos (ex.: vendas
+    de automação nunca apareciam em nenhuma extração). Corrigir sem avisar a área de CRM pode
+    fazer campanhas passarem a incluir/excluir clientes de forma diferente do histórico recente —
+    confirmar com o time de negócio antes de ligar em produção.
 
 ## Como rodar
 
@@ -605,12 +636,12 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 267 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 278 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos) compilam sem erro.
-   - **Os 337 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+   - **Os 348 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
-     Financeiro + 43 de Preços/Frete/Parâmetros + 87 de Integrações Externas/RH/Diversos) — não só
+     Financeiro + 43 de Preços/Frete/Parâmetros + 98 de Integrações Externas/RH/Diversos) — não só
      compilam. Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões
      anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
@@ -649,7 +680,7 @@ desenvolvimento/CI.)
 
 ## Próximos passos sugeridos
 
-1. Resolver as 34 decisões de design listadas acima com o time de negócio.
+1. Resolver as 35 decisões de design listadas acima com o time de negócio.
 2. Escrever testes de integração com `ApplicationContext`/`@DataJpaTest` — hoje só há testes
    unitários puros (rápidos, mas não cobrem Flyway/mapeamento JPA real).
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
@@ -657,8 +688,8 @@ desenvolvimento/CI.)
    churn desnecessário enquanto o projeto ainda está em fase de prova de conceito.
 4. Próximo módulo candidato: ver `docs-claude/business-rules/` (Fiscal Saída — maior risco,
    recomendado por último — ou os sub-temas restantes: `ETERCMOV` (última parte de 10b), o
-   restante de 10c (EXTPESQ/FCORREIO/LOG_CLI/EDADOSINP), RH (10d), ou Preços/Frete/Parâmetros
-   08b/08c).
+   restante de 10c (FCORREIO/EDADOSINP/EFABRIC/FOPECEL/CTRLARQM), RH (10d), ou Preços/Frete/
+   Parâmetros 08b/08c).
 5. Específico do módulo Trocas: implementar a emissão fiscal real da NF de devolução/entrada
    quando o módulo Fiscal Saída existir, e revisitar as exceções por categoria/marca
    deliberadamente deixadas de fora desta primeira versão.
@@ -691,4 +722,5 @@ desenvolvimento/CI.)
     decisões 30 e 31 (cancelamento automático sem gate por nota, e a falta de transação entre
     importação e contabilização). Antes de expandir para o restante de 10c/10d, confirmar o papel
     real de "Excelência Operacional" (decisão 32) e decidir sobre a formalização de "divulgação"
-    de normativo (decisão 33).
+    de normativo (decisão 33). Antes de ligar as correções de `FiltroExtracaoService` em produção,
+    validar o impacto de volumetria com o time de CRM (decisão 35).
