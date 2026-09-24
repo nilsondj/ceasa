@@ -118,6 +118,9 @@ public class SecurityConfig {
                         // telas de vendedor — ver
                         // docs-claude/business-rules/10c-crm-correios-normativos-diversos.md.
                         .requestMatchers("/api/diversos/**").hasAnyRole("LOGISTICA", "GERENTE", "ADMIN")
+                        // Lista de Casamento é operada por vendedor/atendente no balcão — ver
+                        // docs-claude/business-rules/11a-lista-casamento-ciclo-vida.md.
+                        .requestMatchers("/api/lista-casamento/**").hasAnyRole("VENDEDOR", "GERENTE", "ADMIN")
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();

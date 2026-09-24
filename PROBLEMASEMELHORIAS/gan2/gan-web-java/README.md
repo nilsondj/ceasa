@@ -1,9 +1,9 @@
 # gan-cadastros
 
-Reescrita em **Java (Spring Boot)** de oito módulos do sistema GAN (ERP legado em
+Reescrita em **Java (Spring Boot)** de nove módulos do sistema GAN (ERP legado em
 xHarbour/Harbour da Fast Shop S.A.): **Cadastros**, **Estoque**, **Trocas e Devoluções**,
-**Catálogo de Produtos**, **Vendas/PDV/Comissões**, **Financeiro**, **Preços/Frete/Parâmetros** e
-**Integrações Externas/RH/Diversos**.
+**Catálogo de Produtos**, **Vendas/PDV/Comissões**, **Financeiro**, **Preços/Frete/Parâmetros**,
+**Integrações Externas/RH/Diversos** e **Lista de Casamento**.
 
 Pipeline seguido para cada módulo:
 
@@ -682,6 +682,71 @@ completa):
   inserção manual livre em `EATEC_LOG`) — a Fase 2 marcou como achado de compliance, não como
   comportamento a replicar
 
+## Módulo Lista de Casamento
+
+Nono e último módulo do pipeline. Baseado em
+[`docs-claude/business-rules/11-lista-casamento-indice.md`](../docs-claude/business-rules/11-lista-casamento-indice.md)
+(+ 11a) — com este módulo, os 12 de 12 domínios de dados mapeados na Fase 1 têm alguma cobertura de
+Fase 3. Esta versão cobre o núcleo do ciclo de vida (11a): cadastro de lista, autorização de
+faturamento (AF) de item e bloqueio/desbloqueio. Ficha de Homologação de Produto/Código de Barras
+(11c) e integração com o site/fila de status (11b) ficam fora, ver abaixo.
+
+**Implementado (11a — Ciclo de Vida):**
+- `ListaCasamento`/`ItemListaCasamento` (`LSTCOBS`/`LSTCASAM`) — cabeçalho e item, com `NTAB="LC"`
+  modelado como marca permanente do item (não um placeholder substituído na compra, achado que
+  refuta a hipótese da Fase 1)
+- `CriacaoListaCasamentoService` — validações de `CadNovaLst()`: CPF do noivo ≠ CPF da noiva, uma
+  lista aberta por CPF (checado para os dois lados do casal), data do casamento estritamente
+  futura e dentro do limite configurável (`_DIAS_CADLC`), data de encerramento sempre
+  `data do casamento + 10 dias`
+- `AutorizacaoFaturamentoService` — equivalente a `lstPodeAFDEV()`: item já retirado bloqueia
+  definitivamente; item com AF já confirmada não bloqueia, apenas sinaliza necessidade de
+  confirmação de substituição (mesmo comportamento "sem trava real" do legado); regras de
+  devolução (filial desativada, entrega já autorizada redireciona a Trocas, exigência de NF
+  aprovada pela SEFAZ/contingência)
+- `EfetivacaoAfService` — equivalente a `EfetivarAF()`: bloqueio por indisponibilidade de
+  Entrega/Instala ou de pack (com mensagem específica para produto fora de linha), gravação de
+  `NAVULSO=true` sempre (replicando o achado da Fase 2 de que esse campo não distingue os
+  caminhos, apesar do nome) e `NFAZ_RB=true` na efetivação, cancelamento pelos noivos via site
+- `BloqueioListaService` — equivalente a `LC_BLOQUEIO()`: motivo obrigatório, log em
+  `LogBloqueioLista` (`LSTLOG`), espelho local (`bloqueada`/`situacao`) só gravado **depois** da
+  confirmação remota no serviço externo de Gestão de Créditos
+- `GestaoCreditosClient` — porta para o microsserviço externo de Gestão de Créditos ("GC"), fonte
+  de verdade real para saldo/bloqueio/extrato (achado 🔴 da Fase 2, §1) — **sem implementação
+  nesta versão** (protocolo de mensageria fora do código-fonte lido); por isso é recebida por
+  parâmetro nos serviços que a usam, não injetada via Spring, evitando quebrar o carregamento do
+  contexto da aplicação sem um bean real
+- API REST: validação de cadastro de lista, validação/efetivação/cancelamento de AF, validação de
+  devolução
+
+**Correção deliberada em relação ao legado**: esta reescrita **não** recalcula saldo/crédito da
+lista localmente a partir da soma dos itens — `ListaCasamento` não tem nenhum campo de saldo. A
+Fase 2 confirma que `LSTCASAM` deixou de ser a fonte de verdade para essa pergunta de negócio há
+tempo (arquitetura de duas camadas, GC como serviço externo); modelar um cálculo local
+reproduziria uma arquitetura já abandonada em produção.
+
+**Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
+completa):
+- Ficha de Homologação de Produto (`EFHPROD`) e Código de Barras (`ECADBAR`, 11c) — workflow de
+  aprovação, cubagem, resolução `CODBAR`/`CBARRA`/`CODBARFS`
+- Integração com o site e fila de status (`LSTSTATUS`, 11b) — inclui o achado 🔴 da Fase 2 de que
+  `GeraStatusAF()` marca "enviado" mesmo quando o envio falha, e o retry foi desativado de
+  propósito; corrigir essa lacuna exigiria a fila de mensageria real, não modelada aqui
+- `encerralst()` (rotina de encerramento manual) — a Fase 2 confirma que a função não tem chamador
+  localizável **e** contém um bug de SQL (nome de coluna errado, contagem de parâmetros
+  incompatível, parêntese não fechado); não portado, conforme a própria recomendação da Fase 2 de
+  desenhar o fluxo de encerramento do zero a partir das regras documentadas, não do código legado
+  quebrado
+- `F_CriaPedidoDev()` — mecanismo antigo de devolução, com comentário do próprio autor confirmando
+  que está morto (sem chamador)
+- `veriflst()`/`verifprodlst()` e `ss_gan_remessa_lc.prg` (reconciliação R4/R5/D4/D5) — nenhum tem
+  chamador localizável na leitura da Fase 2; a máquina de estados completa do ciclo fiscal fica de
+  fora até essa reconciliação ser confirmada com o time de produção/agendamento
+- O restante do encerramento "real" via "Imprime AF Total" (`acLstRemDev`) — a Fase 2 leu apenas a
+  navegação e o texto de ajuda da tela, não o corpo de execução da opção
+- Criação de cliente novo em `SCADGER` a partir do CPF informado no cadastro — delegado ao módulo
+  Cadastros, não replicado aqui
+
 ## Decisões de design que precisam de validação do time de negócio antes de produção
 
 1. **`StatusCadastro`** (`CreditoService`) — consolida os 4 mecanismos de bloqueio do legado
@@ -886,6 +951,16 @@ completa):
     `fretes->tfflagctb`, bloqueio de lançamento tardio). Esta reescrita replica a condição composta
     tal como está; consolidar num estado único explícito é uma refatoração recomendada, mas não
     feita aqui para não alterar semântica sem confirmação do time de negócio.
+49. **Protocolo do serviço de Gestão de Créditos (GC) não modelado** (`GestaoCreditosClient`,
+    Lista de Casamento) — a Fase 2 leu apenas o lado GAN (cliente) das chamadas à fila `MQOperacaoGC`;
+    o contrato completo do serviço (schema de mensagens, política de retry/timeout) está fora deste
+    repositório. Antes de produção, é preciso levantar esse contrato separadamente e decidir se a
+    reescrita consome o GC pela mesma fila ou o substitui por uma API síncrona.
+50. **Duplo sentido de `BSITUACAO=5`** (`StatusListaCasamento.BLOQUEADA`, Lista de Casamento) —
+    o legado usa o mesmo código tanto para "Bloqueada" (`LC_BLOQUEIO()`) quanto para "Desativada"
+    (`reimpaf()`). Esta reescrita modela um único valor, seguindo o mecanismo com código de
+    leitura/escrita ativo; confirmar com o time de negócio se os dois sentidos são de fato o mesmo
+    estado antes de produção.
 
 ## Como rodar
 
@@ -895,14 +970,14 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 403 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 422 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
-     Integrações Externas/RH/Diversos) compilam sem erro.
-   - **Os 502 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+     Integrações Externas/RH/Diversos + Lista de Casamento) compilam sem erro.
+   - **Os 527 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
-     Financeiro + 129 de Preços/Frete/Parâmetros + 166 de Integrações Externas/RH/Diversos) — não
-     só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões
-     anteriores deste projeto, na ausência de `mvn`).
+     Financeiro + 129 de Preços/Frete/Parâmetros + 166 de Integrações Externas/RH/Diversos + 25 de
+     Lista de Casamento) — não só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem
+     usada nas sessões anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
      - `Set.of(...).contains(null)` lança `NullPointerException` em Java moderno (diferente de
        um `HashSet`) — `RegraElegibilidadeService` (Trocas) chamava isso diretamente com
