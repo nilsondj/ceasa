@@ -370,9 +370,9 @@ de estados da ficha técnica), três das quatro partes de 10b (a cascata de PIS/
 importação de retorno de RPS/NFS-e `NFEIMPORTA`), o fluxo de aprovação de Circulares/Boletins
 Normativos (10c, `CARQNORMA`), o motor de filtro de extração de dados de marketing/CRM (10c,
 `EXTPESQ`) e o saldo de estoque de terceiros/consignação (10b, `ETERCMOV`/`ETERC`, fechando as
-quatro partes de 10b). Devolução ao fornecedor, a ficha física WMS, o restante de 10c
-(`FCORREIO`/`EDADOSINP`/`EFABRIC`/`FOPECEL`/`CTRLARQM`) e o sub-tema 10d (RH) ficam fora, ver
-abaixo.
+quatro partes de 10b) e a campanha de marketing vinculada a certificado de garantia (10c,
+`EDADOSINP`). Devolução ao fornecedor, a ficha física WMS, o restante de 10c
+(`FCORREIO`/`EFABRIC`/`FOPECEL`/`CTRLARQM`) e o sub-tema 10d (RH) ficam fora, ver abaixo.
 
 **Implementado:**
 - `FichaTecnica` (EATEC/EATEC_R, unificadas numa única tabela com flag `arquivada`) e `LogFicha`
@@ -419,6 +419,10 @@ abaixo.
   incremento — a própria Fase 2 recomenda esse desenho para `ETERC`. Inclui a inversão de sinal
   `VES` vs. `ECADMOV->TFUNC` (achado confirmado por leitura direta do código de gravação)
 - API REST: recálculo de saldo de terceiros, inversão de VES
+- `CampanhaGarantia`/`CampanhaGarantiaService` — campanha de marketing vinculada a certificado de
+  garantia/serviço estendido, equivalente a `GravaGY()` e `sCheckVigencia()`, com a correção de
+  nomenclatura do campo `MNSU` (na verdade o certificado de garantia, não um NSU de pagamento)
+- API REST: registro de campanha, consulta por certificado, expiração automática por vigência
 
 **Correção deliberada em relação ao legado (achado 🟡 da Fase 2, §7.2)**: o legado tem cinco
 caminhos de código independentes que arquivam uma ficha, e um deles (saída física da rua D via
@@ -490,9 +494,11 @@ completa):
   deduplicada por quem chama.
 - Dentro de 10c: os fluxos completos de `EXTPESQ` (cadastro/agendamento da extração,
   consolidação por valor mínimo, geração de CSV por fonte de dados real — `FiltroExtracaoService`
-  cobre só o motor de decisão de filtro), `FCORREIO` (objetos postais SEDEX/PAC), `EDADOSINP`
-  (campanhas de garantia estendida), `EFABRIC`, `FOPECEL` e `CTRLARQM`/`CTRLARQD` (controle de
-  arquivos EDI-frete). `LOG_CLI` tem o
+  cobre só o motor de decisão de filtro), `FCORREIO` (objetos postais SEDEX/PAC), `EFABRIC`,
+  `FOPECEL` e `CTRLARQM`/`CTRLARQD` (controle de arquivos EDI-frete). Dentro de `EDADOSINP`: o
+  corpo de `RateioCredito()` (cálculo pro-rata do crédito de devolução) não foi lido pela Fase 2
+  — não implementado para não fabricar uma fórmula sem fonte confirmada — e a geração do arquivo
+  de envio à Inter Partner (`GeraArquivo()`) também não é portada. `LOG_CLI` tem o
   gatilho de bloqueio/desbloqueio implementado no módulo **Cadastros**
   (`LogAlteracaoClienteService`, ver acima) — mudança de status de Pessoa Jurídica e
   sincronização de Lista de Casamento (os outros dois gatilhos que geravam log no legado) ainda
@@ -650,6 +656,11 @@ completa):
     (produto+parceiro) é pequeno o suficiente para recalcular a cada consulta sem problema de
     performance — se não for, a reescrita precisa de uma projeção materializada com invalidação
     explícita, não recálculo síncrono a cada chamada.
+37. **`RateioCredito()` não implementado** (`CampanhaGarantiaService`) — a fórmula de cálculo
+    pro-rata do crédito de devolução de serviço "Y" não foi lida pela Fase 2 (só a assinatura da
+    chamada e o percentual fixo `0.8537` são conhecidos). Antes de portar este cálculo, é preciso
+    uma leitura dedicada de `RateioCredito()` para confirmar a fórmula real, não assumir uma
+    interpolação linear simples por semelhança de nome.
 
 ## Como rodar
 
@@ -659,12 +670,12 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 284 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 290 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos) compilam sem erro.
-   - **Os 355 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+   - **Os 363 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
-     Financeiro + 43 de Preços/Frete/Parâmetros + 105 de Integrações Externas/RH/Diversos) — não
+     Financeiro + 43 de Preços/Frete/Parâmetros + 113 de Integrações Externas/RH/Diversos) — não
      só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões
      anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
@@ -703,7 +714,7 @@ desenvolvimento/CI.)
 
 ## Próximos passos sugeridos
 
-1. Resolver as 36 decisões de design listadas acima com o time de negócio.
+1. Resolver as 37 decisões de design listadas acima com o time de negócio.
 2. Escrever testes de integração com `ApplicationContext`/`@DataJpaTest` — hoje só há testes
    unitários puros (rápidos, mas não cobrem Flyway/mapeamento JPA real).
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
@@ -711,8 +722,8 @@ desenvolvimento/CI.)
    churn desnecessário enquanto o projeto ainda está em fase de prova de conceito.
 4. Próximo módulo candidato: ver `docs-claude/business-rules/` (Fiscal Saída — maior risco,
    recomendado por último — ou os sub-temas restantes: o restante de 10c
-   (FCORREIO/EDADOSINP/EFABRIC/FOPECEL/CTRLARQM), RH (10d), ou Preços/Frete/Parâmetros 08b/08c —
-   10b agora está com suas quatro partes cobertas).
+   (FCORREIO/EFABRIC/FOPECEL/CTRLARQM), RH (10d), ou Preços/Frete/Parâmetros 08b/08c — 10b agora
+   está com suas quatro partes cobertas).
 5. Específico do módulo Trocas: implementar a emissão fiscal real da NF de devolução/entrada
    quando o módulo Fiscal Saída existir, e revisitar as exceções por categoria/marca
    deliberadamente deixadas de fora desta primeira versão.
