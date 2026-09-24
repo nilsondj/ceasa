@@ -1,12 +1,15 @@
 package br.com.fastshop.gan.cadastros.web;
 
+import br.com.fastshop.gan.cadastros.domain.LogAlteracaoCliente;
 import br.com.fastshop.gan.cadastros.domain.Pessoa;
+import br.com.fastshop.gan.cadastros.repository.LogAlteracaoClienteRepository;
 import br.com.fastshop.gan.cadastros.service.CreditoService;
 import br.com.fastshop.gan.cadastros.service.PessoaService;
 import br.com.fastshop.gan.cadastros.web.dto.BloqueioRequest;
 import br.com.fastshop.gan.cadastros.web.dto.PessoaRequest;
 import br.com.fastshop.gan.cadastros.web.dto.PessoaResponse;
 import jakarta.validation.Valid;
+import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -28,10 +31,13 @@ public class PessoaController {
 
     private final PessoaService pessoaService;
     private final CreditoService creditoService;
+    private final LogAlteracaoClienteRepository logAlteracaoClienteRepository;
 
-    public PessoaController(PessoaService pessoaService, CreditoService creditoService) {
+    public PessoaController(PessoaService pessoaService, CreditoService creditoService,
+                             LogAlteracaoClienteRepository logAlteracaoClienteRepository) {
         this.pessoaService = pessoaService;
         this.creditoService = creditoService;
+        this.logAlteracaoClienteRepository = logAlteracaoClienteRepository;
     }
 
     @PostMapping
@@ -76,6 +82,12 @@ public class PessoaController {
         Pessoa pessoa = pessoaService.buscarPorCodigo(codigo);
         creditoService.desbloquearManualmente(pessoa, nomeUsuario(authentication));
         return PessoaResponse.de(pessoa);
+    }
+
+    /** Auditoria de alterações (LOG_CLI) — ver {@code LogAlteracaoClienteService}. */
+    @GetMapping("/{codigo}/log-alteracoes")
+    public List<LogAlteracaoCliente> logAlteracoes(@PathVariable String codigo) {
+        return logAlteracaoClienteRepository.findByPessoaCodigoOrderByDataHoraDesc(codigo);
     }
 
     private String nomeUsuario(Authentication authentication) {

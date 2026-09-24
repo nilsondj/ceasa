@@ -28,7 +28,16 @@ citando a fonte legada em cada decisão de design.
 - Consolidação dos 4 mecanismos de bloqueio de crédito do legado num único estado (`CreditoService`)
 - Política de senha idêntica à documentada (8-13 caracteres, letra+número+especial, sem reuso das últimas 8)
 - Autenticação JWT + BCrypt (substitui a cifra reversível `LE_CRIPTO` do legado — achado 🔴 da Fase 2)
-- API REST: cadastro/consulta/bloqueio/desbloqueio de pessoa, busca de CEP, login, troca de senha
+- `LogAlteracaoCliente`/`LogAlteracaoClienteService` — auditoria de bloqueio/desbloqueio
+  (equivalente ao gatilho de `LOG_CLI` mais usado no legado, `ToggleCustomerBlock`), com duas
+  correções deliberadas de achados da Fase 2 (docs-claude/business-rules/10c-crm-correios-
+  normativos-diversos.md, §3.2/§3.3): log **diferencial** (só grava quando o valor realmente
+  muda, corrigindo o registro de log repetido a cada chamada mesmo sem mudança de estado) e
+  gravado **na mesma transação** da mutação real (corrigindo o legado, que commitava o log antes
+  de confirmar o bloqueio/desbloqueio em si — uma falha depois deixava um log afirmando uma
+  alteração que não ocorreu)
+- API REST: cadastro/consulta/bloqueio/desbloqueio de pessoa, busca de CEP, login, troca de senha,
+  consulta do histórico de auditoria
 
 **Deliberadamente fora desta primeira versão:**
 - `SCADGERE`/`SCADGERC` (endereços de entrega alternativos, e-mails/contatos adicionais)
@@ -440,10 +449,13 @@ completa):
   pendências de ST (varredura de `ERENT`/`ERECOMP`) não é portado — `ControleIcmsStService` cobre
   só o ciclo de vida a partir da confirmação de pagamento.
 - Dentro de 10c: `EXTPESQ` (extração de pesquisas de marketing/CRM — a Fase 2 confirma 8 bugs),
-  `FCORREIO` (objetos postais SEDEX/PAC), `LOG_CLI` (auditoria de cliente — cobertura parcial,
-  achados de log gravado antes da confirmação), `EDADOSINP` (campanhas de garantia estendida),
-  `EFABRIC`, `FOPECEL` e `CTRLARQM`/`CTRLARQD` (controle de arquivos EDI-frete). A "divulgação" de
-  uma norma aprovada (`CDIVULGA`, texto livre sem estrutura) também não é modelada.
+  `FCORREIO` (objetos postais SEDEX/PAC), `EDADOSINP` (campanhas de garantia estendida),
+  `EFABRIC`, `FOPECEL` e `CTRLARQM`/`CTRLARQD` (controle de arquivos EDI-frete). `LOG_CLI` tem o
+  gatilho de bloqueio/desbloqueio implementado no módulo **Cadastros**
+  (`LogAlteracaoClienteService`, ver acima) — mudança de status de Pessoa Jurídica e
+  sincronização de Lista de Casamento (os outros dois gatilhos que geravam log no legado) ainda
+  não estão portados. A "divulgação" de uma norma aprovada (`CDIVULGA`, texto livre sem
+  estrutura) também não é modelada.
 - Sub-tema 10d (RH — ponto eletrônico/pontos de vendedor)
 - Rotinas administrativas sem trilha de auditoria (`edita_serie_ficha()`, `deleta_ficha_aprov()`,
   inserção manual livre em `EATEC_LOG`) — a Fase 2 marcou como achado de compliance, não como
@@ -578,6 +590,12 @@ completa):
 33. **"Divulgação" de norma aprovada não modelada** — o legado usa um campo memo de texto livre
     sem estrutura nem gate de sistema (`CDIVULGA`); decidir se o sistema novo deve formalizar esse
     controle (lista estruturada de destinatários/confirmações) antes de portar.
+34. **Cobertura de auditoria de cliente ainda parcial** (`LogAlteracaoClienteService`) — só o
+    gatilho de bloqueio/desbloqueio está implementado; mudança de status de Pessoa Jurídica e
+    sincronização de Lista de Casamento (que já geravam log no legado) e as mutações mais usadas
+    da API de cliente (cadastro, endereço, contatos — que **não** geravam log algum no legado,
+    achado 🔴 da Fase 2) continuam fora. Decidir se a reescrita deve ampliar a cobertura antes de
+    produção (possivelmente exigido por LGPD).
 
 ## Como rodar
 
@@ -587,10 +605,10 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 264 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 267 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos) compilam sem erro.
-   - **Os 330 testes unitários passam de verdade** (24 de Cadastros + 17 de Estoque + 45 de
+   - **Os 337 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
      Financeiro + 43 de Preços/Frete/Parâmetros + 87 de Integrações Externas/RH/Diversos) — não só
      compilam. Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões
@@ -631,7 +649,7 @@ desenvolvimento/CI.)
 
 ## Próximos passos sugeridos
 
-1. Resolver as 33 decisões de design listadas acima com o time de negócio.
+1. Resolver as 34 decisões de design listadas acima com o time de negócio.
 2. Escrever testes de integração com `ApplicationContext`/`@DataJpaTest` — hoje só há testes
    unitários puros (rápidos, mas não cobrem Flyway/mapeamento JPA real).
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico

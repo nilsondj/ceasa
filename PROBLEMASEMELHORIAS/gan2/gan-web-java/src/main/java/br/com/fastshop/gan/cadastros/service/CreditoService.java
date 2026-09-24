@@ -33,9 +33,18 @@ import org.springframework.stereotype.Service;
  * Entre os bloqueios automáticos, o mais recentemente aplicado prevalece. Se a operação real
  * precisar rastrear múltiplos motivos de bloqueio simultâneos, este design precisa mudar para
  * um relacionamento 1:N (Pessoa → List&lt;Bloqueio&gt;) antes de ir para produção.
+ *
+ * <p><b>Auditoria (LOG_CLI)</b>: toda mudança efetiva de {@link StatusCadastro} é registrada via
+ * {@link LogAlteracaoClienteService#registrarSeMudou}, que só grava quando o valor realmente
+ * muda e é chamado <em>depois</em> da mutação em memória — ver as duas correções deliberadas
+ * documentadas na Javadoc daquele serviço (achados 🔴/🟡 da Fase 2, `ToggleCustomerBlock`).
  */
 @Service
 public class CreditoService {
+
+    private static final String ORIGEM_LOG_BLOQUEIO = "BLOQUEIO_DESBLOQUEIO";
+    private static final String CAMPO_LOG_STATUS_CADASTRO = "statusCadastro";
+    private static final String USUARIO_PROCESSO_AUTOMATICO = "SISTEMA";
 
     private static final Map<StatusCadastro, Integer> PRIORIDADE = Map.of(
             StatusCadastro.ATIVO, 0,
@@ -45,6 +54,12 @@ public class CreditoService {
             StatusCadastro.BLOQUEADO_MANUAL, 4
     );
 
+    private final LogAlteracaoClienteService logAlteracaoClienteService;
+
+    public CreditoService(LogAlteracaoClienteService logAlteracaoClienteService) {
+        this.logAlteracaoClienteService = logAlteracaoClienteService;
+    }
+
     /**
      * Bloqueio manual (legado: {@code bloqueia_cliente.prg}). Sempre vence qualquer outro
      * estado — só {@link #desbloquearManualmente} reverte.
@@ -53,8 +68,10 @@ public class CreditoService {
         if (motivo == null || motivo.isBlank()) {
             throw new RegraNegocioException("Motivo do bloqueio manual é obrigatório");
         }
+        StatusCadastro anterior = pessoa.getStatusCadastro();
         pessoa.setStatusCadastro(StatusCadastro.BLOQUEADO_MANUAL);
         pessoa.setMotivoBloqueio(motivo + " (bloqueado manualmente por " + usuarioResponsavel + ")");
+        registrarLogStatus(pessoa, anterior, usuarioResponsavel);
     }
 
     /**
@@ -69,8 +86,10 @@ public class CreditoService {
      * quita a dívida ou a pendência de Serasa.
      */
     public void desbloquearManualmente(Pessoa pessoa, String usuarioResponsavel) {
+        StatusCadastro anterior = pessoa.getStatusCadastro();
         pessoa.setStatusCadastro(StatusCadastro.ATIVO);
         pessoa.setMotivoBloqueio(null);
+        registrarLogStatus(pessoa, anterior, usuarioResponsavel);
     }
 
     /**
@@ -128,6 +147,7 @@ public class CreditoService {
             if (PRIORIDADE.get(statusDoBloqueio) >= PRIORIDADE.get(atual)) {
                 pessoa.setStatusCadastro(statusDoBloqueio);
                 pessoa.setMotivoBloqueio(motivoPadrao);
+                registrarLogStatus(pessoa, atual, USUARIO_PROCESSO_AUTOMATICO);
             }
             return;
         }
@@ -137,6 +157,12 @@ public class CreditoService {
         if (atual == statusDoBloqueio) {
             pessoa.setStatusCadastro(StatusCadastro.ATIVO);
             pessoa.setMotivoBloqueio(null);
+            registrarLogStatus(pessoa, atual, USUARIO_PROCESSO_AUTOMATICO);
         }
+    }
+
+    private void registrarLogStatus(Pessoa pessoa, StatusCadastro anterior, String usuario) {
+        logAlteracaoClienteService.registrarSeMudou(pessoa.getCodigo(), CAMPO_LOG_STATUS_CADASTRO,
+                anterior.name(), pessoa.getStatusCadastro().name(), usuario, ORIGEM_LOG_BLOQUEIO);
     }
 }

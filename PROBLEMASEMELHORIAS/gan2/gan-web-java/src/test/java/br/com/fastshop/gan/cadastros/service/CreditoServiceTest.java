@@ -2,6 +2,11 @@ package br.com.fastshop.gan.cadastros.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import br.com.fastshop.gan.cadastros.domain.Pessoa;
 import br.com.fastshop.gan.cadastros.domain.StatusCadastro;
@@ -17,11 +22,14 @@ import org.junit.jupiter.api.Test;
  */
 class CreditoServiceTest {
 
-    private final CreditoService creditoService = new CreditoService();
+    private LogAlteracaoClienteService logAlteracaoClienteService;
+    private CreditoService creditoService;
     private Pessoa pessoa;
 
     @BeforeEach
     void setUp() {
+        logAlteracaoClienteService = mock(LogAlteracaoClienteService.class);
+        creditoService = new CreditoService(logAlteracaoClienteService);
         pessoa = new Pessoa();
         pessoa.setCodigo("CLI001");
         pessoa.setStatusCadastro(StatusCadastro.ATIVO);
@@ -103,5 +111,37 @@ class CreditoServiceTest {
     void operacaoNaoInterestadualNuncaEBloqueada() {
         creditoService.verificarBloqueioOperacaoInterestadual(pessoa, "SP", "SP", false);
         // não lança exceção
+    }
+
+    @Test
+    void bloqueioManualRegistraLogDeAuditoria() {
+        creditoService.bloquearManualmente(pessoa, "Cliente em litígio", "gerente01");
+
+        verify(logAlteracaoClienteService).registrarSeMudou("CLI001", "statusCadastro",
+                "ATIVO", "BLOQUEADO_MANUAL", "gerente01", "BLOQUEIO_DESBLOQUEIO");
+    }
+
+    @Test
+    void recalculoAutomaticoSemMudancaDeEstadoChamaLogComValorAnteriorIgualAoNovo() {
+        // A checagem "não grava se não mudou" é responsabilidade de LogAlteracaoClienteService
+        // (ver LogAlteracaoClienteServiceTest) — aqui validamos que CreditoService sempre informa
+        // o valor anterior correto, permitindo que aquele serviço filtre a chamada sem efeito.
+        creditoService.recalcularBloqueioPorInadimplencia(pessoa, true);
+        creditoService.recalcularBloqueioPorInadimplencia(pessoa, true); // já bloqueado, sem mudança real
+
+        verify(logAlteracaoClienteService, times(2)).registrarSeMudou(any(), any(), any(), any(), any(), any());
+        verify(logAlteracaoClienteService).registrarSeMudou("CLI001", "statusCadastro",
+                "BLOQUEADO_CREDITO", "BLOQUEADO_CREDITO", "SISTEMA", "BLOQUEIO_DESBLOQUEIO");
+    }
+
+    @Test
+    void interestadualNaoGravaLogPorNaoAlterarEstadoPersistido() {
+        try {
+            creditoService.verificarBloqueioOperacaoInterestadual(pessoa, "SP", "RJ", false);
+        } catch (PessoaBloqueadaException e) {
+            // esperado
+        }
+
+        verify(logAlteracaoClienteService, never()).registrarSeMudou(any(), any(), any(), any(), any(), any());
     }
 }
