@@ -113,6 +113,11 @@ public class SecurityConfig {
                                 "/api/rh/ponto/marcacoes/expurgo")
                             .hasAnyRole("GERENTE", "ADMIN")
                         .requestMatchers("/api/rh/ponto/**").authenticated()
+                        // Fabricante, operadora de celular, objeto postal e controle de arquivo
+                        // EDI-frete são parametrização/operação de retaguarda logística, não
+                        // telas de vendedor — ver
+                        // docs-claude/business-rules/10c-crm-correios-normativos-diversos.md.
+                        .requestMatchers("/api/diversos/**").hasAnyRole("LOGISTICA", "GERENTE", "ADMIN")
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();

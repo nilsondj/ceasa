@@ -372,9 +372,11 @@ Normativos (10c, `CARQNORMA`), o motor de filtro de extração de dados de marke
 `EXTPESQ`) e o saldo de estoque de terceiros/consignação (10b, `ETERCMOV`/`ETERC`, fechando as
 quatro partes de 10b) e a campanha de marketing vinculada a certificado de garantia (10c,
 `EDADOSINP`), o extrato de pontos de campanha do vendedor (10d, `RHVEND` — Match Point/Sony/
-Clube) e o controle de ponto eletrônico/TAC (10d, `RHPONTO`/`RHLIBTAC`), fechando as duas partes
-de 10d. Devolução ao fornecedor, a ficha física WMS e o restante de 10c
-(`FCORREIO`/`EFABRIC`/`FOPECEL`/`CTRLARQM`) ficam fora, ver abaixo.
+Clube), o controle de ponto eletrônico/TAC (10d, `RHPONTO`/`RHLIBTAC`, fechando as duas partes de
+10d) e o restante de 10c: cadastro/resolução de fabricante (`EFABRIC`), validação de operadora e
+markdown de comissão de celular (`FOPECEL`), reserva/cancelamento de objeto postal (`FCORREIO`) e
+contagem de ocorrências de arquivo EDI-Frete (`CTRLARQM`/`CTRLARQD`) — **fechando por completo o
+sub-tema 10c**. Devolução ao fornecedor e a ficha física WMS ficam fora, ver abaixo.
 
 **Implementado:**
 - `FichaTecnica` (EATEC/EATEC_R, unificadas numa única tabela com flag `arquivada`) e `LogFicha`
@@ -447,6 +449,18 @@ de 10d. Devolução ao fornecedor, a ficha física WMS e o restante de 10c
   `TAC_LimparMarcacoes`
 - API REST: verificação de acesso, importação de marcação, autoliberação e liberação de hora
   extra por gerente, expurgo de marcações antigas
+- `ResolucaoFabricanteService` — resolve o nome do fabricante pelos 2 primeiros caracteres do
+  código do produto, equivalente ao padrão repetido em `edi.prg`
+- `OperadoraCelularService` — validação de operadora na importação de vendas de celular e cálculo
+  único de markdown de comissão pós-pago, equivalente a `FOPECEL->(DbSeek(...))`/`lib_m1.prg`
+- `CadastroObjetoPostalService`/`ReservaObjetoPostalService`/`CancelamentoObjetoPostalService` —
+  pré-cadastro, reserva do objeto postal disponível mais antigo para um romaneio (com reversão
+  atômica em falha) e cancelamento de vínculo, equivalentes ao bloco "Ajustes Romaneio" de
+  `gan_23f.prg` e à opção de cancelamento de `gan_1.prg`
+- `ContagemOcorrenciaService` — conta arquivos de ocorrência EDI-Frete distintos por NF, filtrando
+  filial habilitada e códigos de evento não confirmatórios, equivalente a `F_ContaArqOcorrent`
+- API REST: resolução de fabricante, validação/markdown de operadora, cadastro/reserva/
+  cancelamento de objeto postal, contagem de ocorrências EDI-Frete por NF
 
 **Correção deliberada em relação ao legado (achado 🟡 da Fase 2, §7.2)**: o legado tem cinco
 caminhos de código independentes que arquivam uma ficha, e um deles (saída física da rua D via
@@ -518,6 +532,25 @@ foi aplicada nenhuma correção**: o código replica a expressão tal como está
 porque "corrigir" sem confirmação fabricaria um comportamento nunca validado — ver decisão de design
 abaixo.
 
+**Correção estrutural deliberada em `ReservaObjetoPostalService` (10c, achado 🔴 da Fase 2)**: o
+legado reverte todas as reservas de um romaneio quando qualquer NF fica sem objeto disponível, mas
+no caminho Oracle a reversão é feita em dois `Query()`/`commit()` separados (um `DELETE` seguido de
+um `UPDATE`), sem transação atômica entre eles — uma falha no meio pode deixar o romaneio
+parcialmente revertido. Esta reescrita executa a reserva inteira dentro de uma única transação
+(`@Transactional`), tornando essa classe de bug estruturalmente impossível.
+
+**Correção estrutural deliberada em `OperadoraCelularService` (10c)**: o cálculo de markdown de
+comissão pós-pago (`Round(FOPECEL->fmrgpos/100, 4)`) está duplicado literalmente em 5 pontos
+independentes de `lib_m1.prg` — um risco de inconsistência confirmado pela Fase 2 caso a regra
+precise mudar. Consolidado num único método, `calcularMarkdownPosPago`.
+
+**Correção estrutural deliberada em `OcorrenciaArquivoFrete` (10c, `CTRLARQD`)**: o legado grava o
+detalhe da ocorrência (`DETALHE`) como uma string posicional decodificada por substring toda vez
+que é lida — fonte clássica de bug silencioso se o layout mudar. Esta reescrita grava os campos já
+decodificados (`cdFilial`/`numeroNf`/`serie`) diretamente, e a deduplicação de chaves de arquivo
+(equivalente ao array auxiliar `aBugs` do legado) é estrutural via `Set`, sem precisar de um
+mecanismo de contorno.
+
 **Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
 completa):
 - Devolução de Compra ao Fornecedor (`PDEVCOMP`/`PDEVCOMPITENS`/`PDEVFICHAT`) — depende de cálculo
@@ -537,8 +570,15 @@ completa):
   deduplicada por quem chama.
 - Dentro de 10c: os fluxos completos de `EXTPESQ` (cadastro/agendamento da extração,
   consolidação por valor mínimo, geração de CSV por fonte de dados real — `FiltroExtracaoService`
-  cobre só o motor de decisão de filtro), `FCORREIO` (objetos postais SEDEX/PAC), `EFABRIC`,
-  `FOPECEL` e `CTRLARQM`/`CTRLARQD` (controle de arquivos EDI-frete). Dentro de `EDADOSINP`: o
+  cobre só o motor de decisão de filtro). Dentro de `FCORREIO`: a geração do arquivo de etiqueta
+  (layout posicional) e a integração de status/rastreamento com o portal dos Correios
+  (`internet.prg`/`libintegra.prg`/`send_status_web*.prg`, cujo ponto exato de gravação a própria
+  Fase 2 não confirmou linha a linha) e o relatório de auditoria de divergência de valor declarado
+  (`gan_1.prg:42972-43000`, consulta somente-leitura). Dentro de `CTRLARQM`/`CTRLARQD`: a
+  reconciliação de reprocessamento do painel (`F_BuscaMovNotFis`, que mistura "anotação
+  retroativa" com "novo evento" de um jeito que a própria Fase 2 marcou como exigindo validação
+  humana) e o painel de visualização (`painel_ocorren.prg`) não são portados — só o núcleo de
+  contagem (`F_ContaArqOcorrent`) foi coberto. Dentro de `EDADOSINP`: o
   corpo de `RateioCredito()` (cálculo pro-rata do crédito de devolução) não foi lido pela Fase 2
   — não implementado para não fabricar uma fórmula sem fonte confirmada — e a geração do arquivo
   de envio à Inter Partner (`GeraArquivo()`) também não é portada. `LOG_CLI` tem o
@@ -737,6 +777,16 @@ completa):
 42. **Expurgo físico de marcações após 30 dias, sem arquivamento** (`ExpurgoMarcacaoService`) —
     replica a política agressiva do legado; confirmar requisito legal/trabalhista de retenção antes
     de manter esse mesmo prazo no sistema novo.
+43. **Significado exato dos códigos de evento excluídos da contagem de ocorrência**
+    (`ContagemOcorrenciaService`, `OC501..OC507`/`OOK01`/`OOK02`) — a própria Fase 2 não localizou
+    uma tabela de domínio para esses códigos, só inferiu pelo padrão de uso que são eventos
+    intermediários/informativos. Confirmar com o time de logística/transportadoras antes de
+    produção.
+44. **Campos de comissão/margem de `FOPECEL` não portados** (`OperadoraCelular`) — só `margemPosPago`
+    foi modelado (uso confirmado no cálculo de markdown); os demais campos do legado
+    (`FCOMISPOS/PRE`, `FVPCPOS/PRE`, `FADMFIX`, etc., vários com nomes truncados cujo significado
+    exato a Fase 2 não conseguiu confirmar) ficam de fora até uma leitura dedicada de `ganlib2.prg`
+    confirmar seus usos reais.
 
 ## Como rodar
 
@@ -746,12 +796,12 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 324 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 348 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos) compilam sem erro.
-   - **Os 398 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+   - **Os 416 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
-     Financeiro + 43 de Preços/Frete/Parâmetros + 148 de Integrações Externas/RH/Diversos) — não
+     Financeiro + 43 de Preços/Frete/Parâmetros + 166 de Integrações Externas/RH/Diversos) — não
      só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões
      anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
