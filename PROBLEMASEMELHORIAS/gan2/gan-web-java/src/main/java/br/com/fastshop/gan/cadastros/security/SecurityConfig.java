@@ -90,6 +90,10 @@ public class SecurityConfig {
                         // Parametrização fiscal de PIS/COFINS na entrada — mesmo nível de
                         // sensibilidade de /api/parametros/**.
                         .requestMatchers("/api/fiscal-entrada/**").hasAnyRole("GERENTE", "ADMIN")
+                        // Aprovação de normativo interno é restrita a Excelência Operacional/
+                        // aprovadores técnicos designados, não a qualquer usuário — ver
+                        // docs-claude/business-rules/10c-crm-correios-normativos-diversos.md.
+                        .requestMatchers("/api/normativos/**").hasAnyRole("GERENTE", "ADMIN")
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();

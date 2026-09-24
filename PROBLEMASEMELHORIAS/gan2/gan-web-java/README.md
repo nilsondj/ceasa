@@ -356,10 +356,12 @@ Oitavo módulo do pipeline. Baseado em
 (+ 10a, 10b) — a Fase 2 descreve este como "o domínio mais heterogêneo": um agrupamento de
 sub-temas pequenos e independentes (Assistência Técnica/RMA, Controle de ICMS-ST/NFS-e/PIS-COFINS/
 Consignação, CRM/Normativos, RH). Esta versão cobre o núcleo da Assistência Técnica (10a — máquina
-de estados da ficha técnica) e três das quatro partes de 10b: a cascata de PIS/COFINS na entrada
-(`PISCOENT`), o controle de recolhimento de ICMS-ST (`STCONTROLE`) e o núcleo de negócio da
-importação de retorno de RPS/NFS-e (`NFEIMPORTA`). Devolução ao fornecedor, a ficha física WMS,
-`ETERCMOV` (única parte restante de 10b) e os sub-temas 10c/10d ficam fora, ver abaixo.
+de estados da ficha técnica), três das quatro partes de 10b (a cascata de PIS/COFINS na entrada
+`PISCOENT`, o controle de recolhimento de ICMS-ST `STCONTROLE`, e o núcleo de negócio da
+importação de retorno de RPS/NFS-e `NFEIMPORTA`) e o fluxo de aprovação de Circulares/Boletins
+Normativos (10c, `CARQNORMA`). Devolução ao fornecedor, a ficha física WMS, `ETERCMOV` (única parte
+restante de 10b), o restante de 10c (EXTPESQ/FCORREIO/LOG_CLI/EDADOSINP/EFABRIC/FOPECEL/CTRLARQM) e
+o sub-tema 10d (RH) ficam fora, ver abaixo.
 
 **Implementado:**
 - `FichaTecnica` (EATEC/EATEC_R, unificadas numa única tabela com flag `arquivada`) e `LogFicha`
@@ -393,6 +395,11 @@ importação de retorno de RPS/NFS-e (`NFEIMPORTA`). Devolução ao fornecedor, 
 - `NfseContabilizacaoService` — decide contabilização (incluindo AVP de cartão POSA) e a
   transição de status pós-importação, equivalente a `NFEContabiliza()`
 - API REST: processamento de linha de RPS, avaliação de contabilização
+- `NormaInterna`/`SlotAprovador` (CNORMA/BNORMA unificadas) e `AprovacaoNormaService` — fluxo de
+  aprovação em 4 estágios (Elaborada → Enviada p/ Excelência Operacional → Aguardando Aprovadores
+  Técnicos → Aprovada), equivalente às rotinas `rg_1` a `rg_11`
+- API REST: criação de norma, envio para Excelência Operacional, encaminhamento a aprovadores,
+  voto, reabertura para nova edição, atualização de datas de vigência/divulgação
 
 **Correção deliberada em relação ao legado (achado 🟡 da Fase 2, §7.2)**: o legado tem cinco
 caminhos de código independentes que arquivam uma ficha, e um deles (saída física da rua D via
@@ -400,6 +407,22 @@ WMS, ramo Oracle) **não chama `GeraLogAt()`** — fichas fechadas por esse gati
 evento no log. Como esta reescrita centraliza toda escrita de log em `GeraLogAtService`, e
 `ArquivamentoFichaService#arquivar` é o único ponto de entrada para arquivar uma ficha (chamado
 igualmente por qualquer caminho), essa lacuna é estruturalmente impossível de reproduzir aqui.
+
+**Correções deliberadas dos 5 bugs confirmados no fluxo de aprovação de normativo (Fase 2, §8.4)**
+— `AprovacaoNormaService`:
+- **Bug A** (voto pendente de um aprovador posterior mascarava uma reprovação já registrada) —
+  o recálculo agora é definitivo assim que encontra uma reprovação, não continua a varredura.
+- **Bug B** (mensagem de reprovação sempre citava "Circular Normativa", mesmo para Boletim) —
+  corrigido estruturalmente unificando `CNORMA`/`BNORMA` numa única tabela com discriminador
+  `TipoNorma`, cujo texto é a única fonte da mensagem.
+- **Bug C** (reabrir para nova edição só zerava os aprovadores 1-5, não 6-7) — corrigido
+  estruturalmente modelando os 7 slots como lista, não campos discretos; reabrir limpa a lista
+  inteira.
+- **Bug D** (a nova data de vigência era comparada contra a data antiga de divulgação, não contra
+  a antiga de vigência) — cada data agora é comparada contra seu próprio valor anterior.
+- **Bug E** / achado #11 (aprovador de Excelência Operacional e a trava de edição de datas
+  hardcoded para o login `"ORLANDO"`) — substituído por um parâmetro de papel/grupo, mesmo padrão
+  já usado em `AprovacaoTrocaService` (módulo Trocas).
 
 **Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
 completa):
@@ -416,7 +439,12 @@ completa):
   cálculo em ambiente Oracle, achado 🔴 não confirmado) também fica fora. O levantamento de
   pendências de ST (varredura de `ERENT`/`ERECOMP`) não é portado — `ControleIcmsStService` cobre
   só o ciclo de vida a partir da confirmação de pagamento.
-- Sub-temas 10c (CRM/Correios/Normativos) e 10d (RH — ponto eletrônico/pontos de vendedor)
+- Dentro de 10c: `EXTPESQ` (extração de pesquisas de marketing/CRM — a Fase 2 confirma 8 bugs),
+  `FCORREIO` (objetos postais SEDEX/PAC), `LOG_CLI` (auditoria de cliente — cobertura parcial,
+  achados de log gravado antes da confirmação), `EDADOSINP` (campanhas de garantia estendida),
+  `EFABRIC`, `FOPECEL` e `CTRLARQM`/`CTRLARQD` (controle de arquivos EDI-frete). A "divulgação" de
+  uma norma aprovada (`CDIVULGA`, texto livre sem estrutura) também não é modelada.
+- Sub-tema 10d (RH — ponto eletrônico/pontos de vendedor)
 - Rotinas administrativas sem trilha de auditoria (`edita_serie_ficha()`, `deleta_ficha_aprov()`,
   inserção manual livre em `EATEC_LOG`) — a Fase 2 marcou como achado de compliance, não como
   comportamento a replicar
@@ -542,6 +570,14 @@ completa):
     (presumivelmente estorno, não confirmado na Fase 2). Não há transação amarrando esta avaliação
     à gravação da importação anterior — em caso de falha aqui, os dados já gravados não são
     desfeitos, igual ao legado (ponto de validação humana #5 da Fase 2).
+32. **Papel de "Excelência Operacional" e de "usuário autorizado" em `AprovacaoNormaService`**
+    (correção do achado #11/Bug E) — o legado restringia essas ações ao login `"ORLANDO"` (mais a
+    régua `_excelencia` e `master`, dependendo da rotina); esta reescrita generalizou para um
+    booleano resolvido externamente. Confirmar com o time de RH/Compliance qual papel real deve
+    receber essa permissão antes de produção.
+33. **"Divulgação" de norma aprovada não modelada** — o legado usa um campo memo de texto livre
+    sem estrutura nem gate de sistema (`CDIVULGA`); decidir se o sistema novo deve formalizar esse
+    controle (lista estruturada de destinatários/confirmações) antes de portar.
 
 ## Como rodar
 
@@ -551,12 +587,12 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 250 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 264 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos) compilam sem erro.
-   - **Os 307 testes unitários passam de verdade** (24 de Cadastros + 17 de Estoque + 45 de
+   - **Os 330 testes unitários passam de verdade** (24 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
-     Financeiro + 43 de Preços/Frete/Parâmetros + 64 de Integrações Externas/RH/Diversos) — não só
+     Financeiro + 43 de Preços/Frete/Parâmetros + 87 de Integrações Externas/RH/Diversos) — não só
      compilam. Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões
      anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
@@ -595,15 +631,16 @@ desenvolvimento/CI.)
 
 ## Próximos passos sugeridos
 
-1. Resolver as 31 decisões de design listadas acima com o time de negócio.
+1. Resolver as 33 decisões de design listadas acima com o time de negócio.
 2. Escrever testes de integração com `ApplicationContext`/`@DataJpaTest` — hoje só há testes
    unitários puros (rápidos, mas não cobrem Flyway/mapeamento JPA real).
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
    (`gan-web`?), já que o projeto cresceu além do módulo Cadastros — adiado para não causar
    churn desnecessário enquanto o projeto ainda está em fase de prova de conceito.
 4. Próximo módulo candidato: ver `docs-claude/business-rules/` (Fiscal Saída — maior risco,
-   recomendado por último — ou os sub-temas restantes: `ETERCMOV` (última parte de 10b), CRM/RH
-   (10c-10d), ou Preços/Frete/Parâmetros 08b/08c).
+   recomendado por último — ou os sub-temas restantes: `ETERCMOV` (última parte de 10b), o
+   restante de 10c (EXTPESQ/FCORREIO/LOG_CLI/EDADOSINP), RH (10d), ou Preços/Frete/Parâmetros
+   08b/08c).
 5. Específico do módulo Trocas: implementar a emissão fiscal real da NF de devolução/entrada
    quando o módulo Fiscal Saída existir, e revisitar as exceções por categoria/marca
    deliberadamente deixadas de fora desta primeira versão.
@@ -634,4 +671,6 @@ desenvolvimento/CI.)
     `importarComoPago` a um fluxo de importação em massa real, decidir sobre a validação de valor
     (decisão 29). Antes de portar os parsers de arquivo de RPS/NFS-e por prefeitura, confirmar as
     decisões 30 e 31 (cancelamento automático sem gate por nota, e a falta de transação entre
-    importação e contabilização).
+    importação e contabilização). Antes de expandir para o restante de 10c/10d, confirmar o papel
+    real de "Excelência Operacional" (decisão 32) e decidir sobre a formalização de "divulgação"
+    de normativo (decisão 33).
