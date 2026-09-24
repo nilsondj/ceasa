@@ -894,10 +894,10 @@ Décimo e último módulo do pipeline. Baseado em
 (+ 02a, 02b) — o próprio índice da Fase 2 descreve este como "o módulo de maior risco de
 compliance fiscal documentado até agora". Esta leva cobre a resolução do bloqueador de compliance
 mais citado do projeto inteiro (`IsContribuinte`), o núcleo de emissão de 02a (numeração/série de
-documento e decisão de canal) e a primeira parte de 02b: o cálculo de ICMS da operação própria
-(alíquota, fator de redução de base, base/valor, reaproveitamento em devoluções). ICMS-ST/DIFAL/
-FCP/PIS-COFINS/IBS-CBS (resto de 02b), SEFAZ/cancelamento (02c) e NFS-e/RPS (02d) ficam para
-extensões futuras deste módulo — ver README.
+documento e decisão de canal) e duas partes de 02b: o ICMS da operação própria (alíquota, fator de
+redução de base, base/valor, reaproveitamento em devoluções) e o ICMS-ST (MVA/MVA ajustada,
+aplicabilidade, base/valor). DIFAL/Partilha/FCP/PIS-COFINS/IBS-CBS (resto de 02b), SEFAZ/
+cancelamento (02c) e NFS-e/RPS (02d) ficam para extensões futuras deste módulo — ver README.
 
 **Achado que reverte um bloqueador documentado em três lugares da Fase 2**: `IsContribuinte`
 (`ganlib4.prg:72015-72044`) foi citado como tendo um "marcador de conflito de merge CVS não
@@ -961,6 +961,20 @@ alíquota de ISS) — apenas remove o `IsContribuinte` da lista de bloqueadores.
 - API REST ainda não exposta para 02b — serviços de cálculo puro, consumidos internamente por quem
   orquestrar a montagem completa do item fiscal (fora desta leva)
 
+**Implementado (02b, parte 2 — ICMS-ST):**
+- `DeterminacaoAplicabilidadeIcmsStService` — equivalente a `TemICMS_ST()`/`asubtrib()`: exceção
+  cadastrada (`esubtrib>0` ou `emarg>0`) habilita, carga líquida dispensa, produto imune sempre
+  dispensa
+- `CalculoMvaIcmsStService` — equivalente ao núcleo de `calc_item_icmsst()`: MVA de operação
+  interna (com o ajuste regional de filiais 2F/CD ES) e "MVA ajustada" interestadual (fórmula do
+  Convênio ICMS 35/2011, cláusula segunda) — usa `Round` padrão, não truncamento, diferente do
+  restante do bloco de ICMS-ST
+- `CalculoIcmsStService` — base/valor do ICMS-ST, com o ajuste de alíquota reduzida em operação
+  interestadual, a trava em zero (nunca negativo) e a zeragem total por imunidade; replica
+  literalmente a dupla aplicação do fator de redução de base (na alíquota do ST **e** de novo na
+  base final) já sinalizada pela Fase 2 como merecendo dupla-checagem, sem "corrigir" por suposição
+- API REST ainda não exposta — mesmo motivo de 02b parte 1
+
 **Correção/decisão de design em `ArredondamentoFiscalService` (02b)**: a Fase 2 documenta um caso
 real de rejeição de NFe pela SEFAZ (`PR34375`) causado pela inconsistência entre `MyRound`
 (truncamento) e `Round`/`Round_Tx` (arredondamento) dentro da mesma função de cálculo, e recomenda
@@ -973,12 +987,13 @@ truncamento).
 
 **Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
 completa):
-- Resto de 02b — ICMS-ST (MVA/MVA ajustada, achado 🟡 de dupla aplicação do fator de redução já
-  sinalizado pela Fase 2 como merecendo dupla-checagem), DIFAL/Partilha (`CalcICMSPartilha`,
-  calendário EC 87/2015), FCP/FCP-ST, PIS/COFINS (3 regimes de exclusão de ICMS da base vigentes
-  por data em tabela Oracle não lida, `VIGENCIA_R_SAI_EXC_ICMS`) e IBS/CBS (Reforma Tributária,
-  "em desenvolvimento ativo" segundo a própria Fase 2, com alíquotas-default que parecem
-  placeholders de homologação)
+- Resto de 02b — DIFAL/Partilha (`CalcICMSPartilha`, calendário EC 87/2015), FCP/FCP-ST fora do
+  já coberto em ICMS-ST, PIS/COFINS (3 regimes de exclusão de ICMS da base vigentes por data em
+  tabela Oracle não lida, `VIGENCIA_R_SAI_EXC_ICMS`) e IBS/CBS (Reforma Tributária, "em
+  desenvolvimento ativo" segundo a própria Fase 2, com alíquotas-default que parecem placeholders
+  de homologação). Dentro de ICMS-ST: a checagem de convênio/protocolo interestadual
+  (`Apl_ST_Transf_Interest`) e a relação exata entre `IsContribuinte` e aplicabilidade de ST (a
+  Fase 2 não formaliza uma condição booleana explícita)
 - SEFAZ/cancelamento/monitoramento (02c) — inclui o achado 🔴 confirmado de dessincronização real
   entre `FRSAID.SCANC` e o cancelamento efetivo na SEFAZ (ticket de produção `RITM0044085`) e as 4
   cópias divergentes de `Gera_Nfe` espalhadas pelo código-fonte
@@ -1300,6 +1315,21 @@ completa):
     próprio documento de cálculo de impostos, que diverge da recomendação mais genérica do índice
     do módulo; caso o time fiscal prefira unificar, é uma migração posterior deliberada, não uma
     correção pendente.
+68. **"Carga líquida" (`TemCargaLiquida`) não definida no código lido** (02b,
+    `DeterminacaoAplicabilidadeIcmsStService`) — a Fase 2 não encontrou definição textual do que
+    esse regime alternativo de ICMS-ST significa; recebida como flag já resolvida pelo chamador.
+    Confirmar com o time fiscal se é um regime de tributação concentrada reconhecido (comum em
+    convênios de combustíveis/bebidas) antes de assumir seu efeito de dispensa como universal.
+69. **Dupla aplicação do fator de redução de base no ICMS-ST replicada sem correção** (02b,
+    `CalculoIcmsStService`) — o fator é aplicado tanto sobre a alíquota do ST quanto, de novo,
+    sobre a base final; a própria Fase 2 confirma que é intencional no comentário original mas
+    marca como merecendo dupla-checagem aritmética. Não "corrigido" por não haver confirmação de
+    que a aplicação dupla seja de fato um erro — pode ser a regra correta.
+70. **Regras "5", "6" e "7" de exceção do ICMS-ST recebidas como booleanos já resolvidos** (02b,
+    `CalculoMvaIcmsStService`/`CalculoIcmsStService`) — a Fase 2 cita essas exceções (`ganlib4.prg:
+    53819-53861`) sem detalhar completamente as condições de disparo; os parâmetros
+    `semAjuste`/`aliquotaStReduzidaMenorQueNormalComExcecao` deixam a decisão para quem tiver a
+    leitura completa dessas exceções antes de fixar a lógica de resolução automática.
 
 ## Como rodar
 
@@ -1309,13 +1339,13 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 491 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 495 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída) compilam sem erro.
-   - **Os 654 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+   - **Os 668 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
      Financeiro + 160 de Preços/Frete/Parâmetros + 179 de Integrações Externas/RH/Diversos + 55 de
-     Lista de Casamento + 53 de Fiscal Saída) — não só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem
+     Lista de Casamento + 67 de Fiscal Saída) — não só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem
      usada nas sessões anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
      - `Set.of(...).contains(null)` lança `NullPointerException` em Java moderno (diferente de
