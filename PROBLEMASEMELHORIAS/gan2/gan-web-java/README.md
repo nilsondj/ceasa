@@ -294,12 +294,14 @@ completa):
 
 Sétimo módulo do pipeline. Baseado em
 [`docs-claude/business-rules/08-precos-frete-parametros-indice.md`](../docs-claude/business-rules/08-precos-frete-parametros-indice.md)
-(+ 08a, 08c, 08d) — mesmo princípio de **profundidade sobre amplitude**: esta versão cobre
+(+ 08a, 08b, 08c, 08d) — mesmo princípio de **profundidade sobre amplitude**: esta versão cobre
 Parâmetros Centrais do Sistema (08a: gerador de identificadores e rotação de série fiscal),
 Natureza de Operação/Calendário/CFOP (08d: determinação de CFOP, feriados/dia útil, prazo de
-remessa) e o cálculo de frete cobrado do cliente (08c: cascata de tabela, fórmula por item, tipo
-de transporte, portão de cobrança). Tabela de preço/celular (08b) e o fluxo de frete a pagar à
-transportadora (08c, `FRETES`/`TCTP`) ficam fora, ver abaixo.
+remessa), o cálculo de frete cobrado do cliente (08c: cascata de tabela, fórmula por item, tipo
+de transporte, portão de cobrança) e a importação de planos/preços de celular (08b, `FCADCEL`/
+`FTABCEL`, "PriceZ"). O motor de recálculo de preço de `FTABPR` (`rtabelaE`/`confmatpr`/
+`gertb_mp`, dentro de 08b) e o fluxo de frete a pagar à transportadora (08c, `FRETES`/`TCTP`)
+ficam fora, ver abaixo.
 
 **Implementado (08a — Parâmetros Centrais):**
 - `ParametroFilial` (SPARAMTO, escopo mínimo) e `ContadorSequencia` (simula uma {@code SEQUENCE}
@@ -342,6 +344,20 @@ transportadora (08c, `FRETES`/`TCTP`) ficam fora, ver abaixo.
   (ECF/NFC-e/MFE/SAT), e validação de valor mínimo informado
 - API REST: determinação de tipo de transporte, decisão de cobrança, cálculo de frete do pedido
 
+**Implementado (08b — Tabela de Celular, `FCADCEL`/`FTABCEL`):**
+- `ImportacaoPlanoCelularService`/`ValidacaoImportacaoPlanoService` — importação "tudo ou nada" do
+  arquivo de cadastro de planos, com as validações e mensagens literais de `Imp_Planos()`
+- `ImportacaoPrecoCelularService`/`ValidacaoImportacaoPrecoService` — importação "tudo ou nada" do
+  arquivo de preços de celular×plano, equivalente a `Imp_PrecoCelPlanos()`, incluindo a geração da
+  sequência técnica `CCODPLA` (`GeradorCodigoPlanoTecnicoService`, equivalente a
+  `aCertCCodPla(pegaid("ftabcel"))`) — com a correção de nomenclatura confirmada pela Fase 2 de que
+  esse campo **não** é o código de negócio do plano
+- `DesativarPlanoService` — desativação em cascata (`FTABCEL`/`FCOMCEL`/`FCADCEL`) disparada por
+  reimportação de plano inativo, equivalente a `DesativarPlano()`
+- `DesativacaoPorRebateEsgotadoService` — segundo gatilho de desativação de `FTABCEL`, a partir do
+  esgotamento de saldo de rebate (`DadosNfCel`)
+- API REST: importação de planos, importação de preços, desativação por rebate esgotado
+
 **Correções deliberadas em relação ao legado:**
 - O caminho legado usava `RLock()` num laço de espera indefinida, sem timeout (achado 🔴 da
   Fase 2). Aqui o lock pessimista via JPA usa o timeout padrão do banco/driver.
@@ -362,10 +378,27 @@ encontrada em `ECIDENTCEP` → FTC; transportadora de retirada encontrada em `SC
 oposto) — a própria Fase 2 marcou como "validação humana recomendada", não como bug confirmado, por
 isso a assimetria é replicada tal como está, não "corrigida" por suposição.
 
+**Simplificação deliberada em `DesativarPlanoService` (08b)**: o legado descreve a desativação de
+`FCOMCEL` e a exclusão física condicional como dois passos textualmente sequenciais sobre o mesmo
+critério (`EATIVO="S"`), ambíguo lido literalmente (o passo de exclusão não encontraria mais nada
+ativo depois do passo anterior já ter desativado tudo). Esta reescrita implementa a **regra de
+negócio documentada** diretamente — histórico de preço em `FTABCEL` decide entre soft-deactivate
+(com histórico) e hard-delete (sem histórico) — em vez de replicar a sequência de passos ambígua.
+
 **Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
 completa):
-- Tabela de preço/celular (08b — inclui outro achado 🔴 de aprovação automática sem alçada,
-  `rtabelaE`)
+- Dentro de 08b: o motor de recálculo de preço de `FTABPR` (`rtabelaE`/`confmatpr.prg`/
+  `gertb_mp.prg`/`ProcessaRajadaGravarPreco`/`fGravaPreco`) — inclui regras de comissão/juros/markup
+  hardcoded por tabela/prefixo em pelo menos 3 lugares, uma lista de usuários hardcoded para
+  aprovação automática (achado 🔴 de risco equivalente ao já sinalizado em Cadastros), e múltiplos
+  pontos que a própria Fase 2 marcou como exigindo validação humana antes de portar (fórmula
+  `BPRECO2` matematicamente neutra, redundância entre `confmatpr`/`gertb_mp`, lista de tabelas
+  espelho hardcoded) — não portado por não ser um núcleo de regra isolado e bem confirmado como o
+  restante desta reescrita. O parsing dos arquivos-texto de importação (`cad_plano_celular_*.txt`/
+  `precos_celular_*.txt`) e o path de rede hardcoded (`/home4/samba/remoto/m1/...`) também não são
+  portados — `ImportacaoPlanoCelularService`/`ImportacaoPrecoCelularService` assumem que a linha já
+  chegou estruturada. O decremento de saldo de rebate em si (`DadosNfCel`, faturamento de venda de
+  celular) também não é portado — só o gatilho de desativação a partir do saldo já esgotado.
 - Dentro de 08c: o fluxo completo de frete a pagar à transportadora (`FRETES`/`TCTP`/CT-e,
   fatura, rateio, contabilização — um domínio financeiro à parte, comparável em porte ao módulo
   Financeiro), o "frete contábil" segregado por IFRS 15 (`CalcFret_IFRS15`, mesma fórmula mas
@@ -821,6 +854,14 @@ completa):
     `FindTipTransp()` (achar em `ECIDENTCEP` → FTC num ramo, achar em `SCADGER` → FTT no outro).
     Confirmar com o time de logística se é intencional antes de produção; ver correção deliberada
     (não aplicada) acima.
+46. **`PrecoCelular->dataCadastro` (`CDTCAD`) sobrescrita em todo update** (08b) — o nome do campo
+    sugere "data de cadastro original", mas o legado grava a data corrente também em atualizações
+    (mesmo achado da Fase 2 sobre o campo físico `CDTCAD`), perdendo a data de criação real a cada
+    reimportação. Replicado tal como está; confirmar se é intencional (rastrear só a última
+    importação) antes de produção.
+47. **Semântica exata de `PlanoCelular->tecel`** (`ETECEL`, 08b) — só o nome e o domínio `S/N`
+    foram confirmados no código-fonte; o significado de negócio não está documentado em lugar
+    algum do legado. Precisa de confirmação com o time de negócio de celular antes de produção.
 
 ## Como rodar
 
@@ -830,12 +871,12 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 364 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 389 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos) compilam sem erro.
-   - **Os 442 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+   - **Os 477 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
-     Financeiro + 69 de Preços/Frete/Parâmetros + 166 de Integrações Externas/RH/Diversos) — não
+     Financeiro + 104 de Preços/Frete/Parâmetros + 166 de Integrações Externas/RH/Diversos) — não
      só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões
      anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
