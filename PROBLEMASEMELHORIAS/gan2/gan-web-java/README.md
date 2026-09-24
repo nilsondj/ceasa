@@ -891,12 +891,13 @@ completa):
 
 Décimo e último módulo do pipeline. Baseado em
 [`docs-claude/business-rules/02-fiscal-saida-indice.md`](../docs-claude/business-rules/02-fiscal-saida-indice.md)
-(+ 02a) — o próprio índice da Fase 2 descreve este como "o módulo de maior risco de compliance
-fiscal documentado até agora". Esta primeira leva cobre a resolução do bloqueador de compliance
-mais citado do projeto inteiro (`IsContribuinte`) e o núcleo de emissão de 02a: numeração/série de
-documento e a decisão de canal (cupom eletrônico vs. nota fiscal completa). Cálculo de impostos
-(ICMS/ICMS-ST/DIFAL/FCP/PIS-COFINS/IBS-CBS, 02b), SEFAZ/cancelamento (02c) e NFS-e/RPS (02d) ficam
-para extensões futuras deste módulo — ver README.
+(+ 02a, 02b) — o próprio índice da Fase 2 descreve este como "o módulo de maior risco de
+compliance fiscal documentado até agora". Esta leva cobre a resolução do bloqueador de compliance
+mais citado do projeto inteiro (`IsContribuinte`), o núcleo de emissão de 02a (numeração/série de
+documento e decisão de canal) e a primeira parte de 02b: o cálculo de ICMS da operação própria
+(alíquota, fator de redução de base, base/valor, reaproveitamento em devoluções). ICMS-ST/DIFAL/
+FCP/PIS-COFINS/IBS-CBS (resto de 02b), SEFAZ/cancelamento (02c) e NFS-e/RPS (02d) ficam para
+extensões futuras deste módulo — ver README.
 
 **Achado que reverte um bloqueador documentado em três lugares da Fase 2**: `IsContribuinte`
 (`ganlib4.prg:72015-72044`) foi citado como tendo um "marcador de conflito de merge CVS não
@@ -940,14 +941,44 @@ alíquota de ISS) — apenas remove o `IsContribuinte` da lista de bloqueadores.
   campos de tributação e status SEFAZ chegam nas próximas extensões)
 - API REST: decisão de canal, verificação de contribuinte
 
+**Implementado (02b, parte 1 — ICMS da Operação Própria):**
+- `ArredondamentoFiscalService` — os três comportamentos de arredondamento fiscal que coexistem no
+  legado (`Round` padrão, `MyRound` truncamento, `Round_Tx` alíquota com truncamento condicional a
+  ≤0,02), replicados **separadamente** e usados exatamente onde o legado os usa em vez de
+  normalizados numa política só — ver correção/decisão de design abaixo
+- `AliquotaIcmsService` — equivalente a `my_aicm()`: alíquota-base por UF de origem (RJ 20%,
+  BA/GO 17%, demais 18%), regra de importado interestadual (4% fixo, Resolução Senado 69/2012),
+  precedência de exceção cadastrada (`FICM_EXC`) sobre alíquota interestadual cadastrada (`FICMS`)
+- `FatorReducaoBaseIcmsService` — equivalente a `abc_icm()`: fator a partir do percentual `EBC`
+  (`{0,100}`→1, `<100`→redução, `>100`→ampliação), produto imune zera o fator, filiais 2F/2G
+  sempre fator 1, venda interestadual para não contribuinte sem exceção cadastrada zera a redução
+  local
+- `CalculoIcmsOperacaoPropriaService` — base/valor de ICMS por item (com a regra de incluir IPI na
+  base para pessoa física/`pvh5`) e o reaproveitamento proporcional do ICMS gravado na NF original
+  para devoluções (`RR`/`DV`), incluindo a regra `_DV_SEM_FRETE_NOICMS`; a redução adicional de
+  ativo usado (filial Paraíba/CD 14) fica exposta à parte, não aplicada automaticamente (ver
+  Javadoc)
+- API REST ainda não exposta para 02b — serviços de cálculo puro, consumidos internamente por quem
+  orquestrar a montagem completa do item fiscal (fora desta leva)
+
+**Correção/decisão de design em `ArredondamentoFiscalService` (02b)**: a Fase 2 documenta um caso
+real de rejeição de NFe pela SEFAZ (`PR34375`) causado pela inconsistência entre `MyRound`
+(truncamento) e `Round`/`Round_Tx` (arredondamento) dentro da mesma função de cálculo, e recomenda
+**não** normalizar os três num só sem validação linha a linha — ao contrário da recomendação mais
+genérica do índice do módulo ("definir uma única estratégia"), a leitura detalhada de 02b é mais
+específica: manter os três comportamentos, mas explícitos e testáveis por fórmula, aplicando cada
+um exatamente onde o legado o fazia. `CalculoIcmsOperacaoPropriaService` usa `truncar` (MyRound)
+para toda a cadeia de ICMS, conforme a seção 11 da Fase 2 ("praticamente todo o bloco" de ICMS usa
+truncamento).
+
 **Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
 completa):
-- Cálculo de impostos (02b) — ICMS/ICMS-ST/DIFAL/FCP/PIS-COFINS/IBS-CBS; domínio de maior volume e
-  risco do módulo (825 linhas só de regras de negócio documentadas), incluindo o achado 🔴
-  confirmado de arredondamento fiscal inconsistente (`MyRound` trunca, `Round`/`Round_Tx`
-  arredondam, usados misturados na mesma função, com citação de rejeição real pela SEFAZ) — exige
-  definir uma única estratégia de arredondamento (`BigDecimal`+`RoundingMode` explícito por tipo
-  de imposto) antes de portar qualquer fórmula, conforme a própria recomendação da Fase 2
+- Resto de 02b — ICMS-ST (MVA/MVA ajustada, achado 🟡 de dupla aplicação do fator de redução já
+  sinalizado pela Fase 2 como merecendo dupla-checagem), DIFAL/Partilha (`CalcICMSPartilha`,
+  calendário EC 87/2015), FCP/FCP-ST, PIS/COFINS (3 regimes de exclusão de ICMS da base vigentes
+  por data em tabela Oracle não lida, `VIGENCIA_R_SAI_EXC_ICMS`) e IBS/CBS (Reforma Tributária,
+  "em desenvolvimento ativo" segundo a própria Fase 2, com alíquotas-default que parecem
+  placeholders de homologação)
 - SEFAZ/cancelamento/monitoramento (02c) — inclui o achado 🔴 confirmado de dessincronização real
   entre `FRSAID.SCANC` e o cancelamento efetivo na SEFAZ (ticket de produção `RITM0044085`) e as 4
   cópias divergentes de `Gera_Nfe` espalhadas pelo código-fonte
@@ -1253,6 +1284,22 @@ completa):
     exatamente os literais do legado, mas por serem "legislação fiscal do estado" (texto da própria
     mensagem de erro), o time fiscal deve confirmar se algum limite já mudou por UF antes de
     assumir R$ 10.000 como universal.
+65. **Bloco `lNovoCalculo` de `abc_icm()` não portado** (`FatorReducaoBaseIcmsService`, 02b) — a
+    exceção que permite redução de base mesmo em venda interestadual para não contribuinte
+    (`ficm_exc->ebc_7`/`ebc_12`, por alíquota interestadual de 7%/12%) é recebida como flag já
+    resolvida pelo chamador (`excecaoReducaoInterestadualAplicavel`), não recalculada — depende de
+    `FICM_EXC`, tabela de cadastro fiscal não modelada nesta leva.
+66. **Percentual `nRedAtivo` de redução de ativo usado (filial Paraíba/CD 14) não localizado pela
+    Fase 2** (`CalculoIcmsOperacaoPropriaService#aplicarReducaoAtivoUsadoParaiba`, 02b) — método
+    exposto separadamente, não aplicado automaticamente em `calcular()`; confirmar a origem
+    regulatória do percentual antes de habilitar por padrão.
+67. **Estratégia de arredondamento fiscal deliberadamente não unificada** (02b) — ver "Correção/
+    decisão de design" acima: mantidos os três comportamentos do legado (`Round`/`MyRound`/
+    `Round_Tx`), explícitos por método em `ArredondamentoFiscalService`, em vez de normalizados
+    numa única política — decisão tomada com base na recomendação mais específica (seção 11) do
+    próprio documento de cálculo de impostos, que diverge da recomendação mais genérica do índice
+    do módulo; caso o time fiscal prefira unificar, é uma migração posterior deliberada, não uma
+    correção pendente.
 
 ## Como rodar
 
@@ -1262,13 +1309,13 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 486 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 491 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída) compilam sem erro.
-   - **Os 627 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+   - **Os 654 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
      Financeiro + 160 de Preços/Frete/Parâmetros + 179 de Integrações Externas/RH/Diversos + 55 de
-     Lista de Casamento + 26 de Fiscal Saída) — não só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem
+     Lista de Casamento + 53 de Fiscal Saída) — não só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem
      usada nas sessões anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
      - `Set.of(...).contains(null)` lança `NullPointerException` em Java moderno (diferente de
