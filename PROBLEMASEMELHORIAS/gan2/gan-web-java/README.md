@@ -320,6 +320,11 @@ NF de entrada/ocorrências (07b-07d) ficam fora, ver abaixo.
   `baixaDevEstornoPix`)
 - `TransferenciaTitularidadeCreditoService` — transferência de titularidade de crédito entre
   clientes (equivalente a `movcredito.prg`)
+- `PrazoValidadePedidoBoletoService` — equivalente a `LifeTimePedido()`: quantos dias um pedido
+  pendente de pagamento por boleto fica "vivo" antes de expirar (padrão 6 dias; regra corporativa
+  PJ; tabela "61" com regra própria de 90 dias sem relação com boleto). Autocontida — extraída
+  independentemente do resto de 07b (que segue fora, ver abaixo) porque não depende de
+  `BOL_REGISTRO` nem do módulo PDV/Caixa ainda não implementado
 - API REST: criação/consulta de título, liberação, baixa manual, estorno PIX, transferência de
   titularidade, cálculo de alçada
 
@@ -332,9 +337,13 @@ de negócio documentada para um controle mais fraco nesse fluxo.
 
 **Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
 completa):
-- Boletos bancários (07b, dois modelos completamente diferentes: "sem registro" via arquivo de
-  retorno do banco, e "com registro"/Cobrança Escritural via SAP), pedido de compra/nota de débito
-  (07c) e liberação de NF de entrada/ocorrências/expiração de pedido (07d)
+- Resto de 07b — dois modelos completamente diferentes de boleto ("sem registro" via arquivo de
+  retorno do banco, cujo núcleo `procRetBoleto` emite NF de verdade e lança no caixa — depende do
+  módulo PDV/Caixa `05a`, ainda fora de escopo; "com registro"/Cobrança Escritural via SAP, que
+  depende da tabela `BOL_REGISTRO` não documentada na Fase 1) — e a ambiguidade de
+  `RETBOLBRAD.STATUS='C'` (usado tanto para sucesso quanto para erro terminal, distinguíveis só
+  pelo texto de `OBS`) segue sem redesenho, ver "Próximos passos". Pedido de compra/nota de débito
+  (07c) e liberação de NF de entrada/ocorrências/expiração de pedido (07d) também ficam fora
 - `api-credit.prg` inteiro (API de crédito exposta ao site/app: `getCredits`, `releaseCredit`,
   `getPaymentStatusByCart`, `creditReservation`, `consultaReservaDV`) — depende de carrinho de
   compras e integração VTEX/logística (`TERRALIB`/`TERRAINHD`), fora de escopo
@@ -1735,12 +1744,12 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 574 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 575 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 877 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 58 de
-     Trocas e Devoluções + 61 de Catálogo de Produtos + 38 de Vendas/PDV/Comissões + 41 de
+   - **Os 883 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 58 de
+     Trocas e Devoluções + 61 de Catálogo de Produtos + 38 de Vendas/PDV/Comissões + 47 de
      Financeiro + 160 de Preços/Frete/Parâmetros + 179 de Integrações Externas/RH/Diversos + 55 de
      Lista de Casamento + 134 de Fiscal Saída + 92 de Fiscal Entrada/EDI) — não só compilam.
      Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões anteriores deste
@@ -1859,10 +1868,13 @@ desenvolvimento/CI.)
    `LancaFinanceira` (Oracle x DBF invertidos) — é um bug de migração em potencial, não só uma
    decisão de design. Também mapear a rotina externa `recal_comis` (pré-requisito do job batch
    `ger_extrvend`, não localizada na Fase 2) antes de portar `GravaExtrato()`/`EXTRVEND`.
-8. Específico do módulo Financeiro: antes de portar boletos bancários (07b), confirmar com o DBA a
-   estrutura completa de `BOL_REGISTRO` (não documentada na Fase 1, reconstruída por uso no
-   código) e decidir o redesenho de status de boleto (`RETBOLBRAD.STATUS='C'` significa sucesso E
-   erro terminal, indistinguíveis sem olhar outro campo).
+8. Específico do módulo Financeiro: o prazo de validade de pedido de boleto (autocontido) já foi
+   extraído (`PrazoValidadePedidoBoletoService`). O resto de boletos bancários (07b) segue
+   bloqueado por dois motivos distintos, não um só: o núcleo "sem registro" (`procRetBoleto`)
+   depende do módulo PDV/Caixa (`05a`, ainda fora de escopo) para emitir NF/lançar no caixa; o
+   modelo "com registro" depende de confirmar com o DBA a estrutura completa de `BOL_REGISTRO`
+   (não documentada na Fase 1). Também falta decidir o redesenho de status de boleto
+   (`RETBOLBRAD.STATUS='C'` significa sucesso E erro terminal, indistinguíveis sem olhar `OBS`).
 9. Específico do módulo Preços/Frete/Parâmetros: antes de expandir para Tabela de Preço (08b),
    fazer a varredura dedicada — já recomendada nos módulos Catálogo/Financeiro/Preços — por todos
    os pontos de "aprovação automática sem gate humano" (agora 3 casos confirmados:
