@@ -19,6 +19,16 @@ public enum TipoDocumentoEntrada {
     N2,
     /** Retorno específico. */
     R2,
+    /** Remessa/Retorno — alvo de `DigNFS2` para origem RM/RB/RU (módulo Trocas). */
+    RR,
+    /** Devolução específica — alvo de `DigNFS2` para origem R5 (módulo Trocas). */
+    D5,
+    /** Nota específica — alvo de `DigNFS2` para origem N3 (módulo Trocas). */
+    N4,
+    /** Fast Incentivos, devolução — alvo de `DigNFS2` para origem W1/W5 (módulo Trocas). */
+    W2,
+    /** Fast Incentivos, devolução — alvo de `DigNFS2` para origem W3 (módulo Trocas). */
+    W4,
     /** Compra geral — único tipo aceito em lançamento manual de {@code Reg_NF_Estoq}. */
     CG,
     /** Aquisição geral — único tipo aceito em entrada automática (EDI) de {@code Reg_NF_Estoq}. */

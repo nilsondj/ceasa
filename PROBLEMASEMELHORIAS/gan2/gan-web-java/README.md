@@ -107,6 +107,17 @@ devolução e cancelamento de venda.
 - `TaxaAdministrativaService` — cálculo do valor-piso de crédito (10%/30%/27,1%, configuráveis)
 - `OrdemColetaService` — geração e cancelamento de ORM (`gera_orm`/`cancela_orm.prg`)
 - `SaldoDevolucaoService` — controle de saldo já devolvido por NF/produto (`verif_s2()`)
+- `RotaDevolucaoFiscalService` — decide entre `entradaPJ()` (PJ contribuinte) e `DigNFS2()` (não
+  contribuinte), reaproveitando `IsContribuinteService` do módulo Fiscal Saída
+- `MapeamentoTipoDocumentoDevolucaoService` — o mapeamento efetivo de `DigNFS2()` do tipo de
+  documento da NF de venda original para o tipo da NF de devolução (R5→D5, RM/RB/RU→RR, VM→DV,
+  N3→N4, W1/W5→W2, W3→W4)
+- `PreCondicaoEmissaoNfs2Service` — os bloqueios de `verif_s2()`/`DigNFS2()` (ORM vinculada e não
+  cancelada, NF S2 validada no SEFAZ ou em contingência)
+- `EmissaoFiscalDevolucaoService` — **emite de verdade** a NF de devolução simplificada (rota não
+  contribuinte), criando um registro real de `NotaFiscalEntrada` (módulo Fiscal Entrada) com
+  numeração via `GeradorIdService`/`TipoDocumentoId.DOCINT` — não mais uma lacuna, ver "Correção
+  deliberada" abaixo
 - API REST: abertura de ficha, itens, captura de número de série, avaliação, aprovação,
   finalização, geração/cancelamento de ordem de coleta
 
@@ -118,15 +129,27 @@ completa em `trocas.prg`):
   aqui a operação falha explicitamente
 - Justificativa de desconto abaixo do piso é **realmente obrigatória** — o legado, quando
   faltava, preenchia sozinho um texto padrão ("O Aprovador nao informou porque baixou...")
+- **Emissão fiscal real da NF de devolução deixou de ser uma lacuna** (item pendente listado em
+  levas anteriores deste README): `EmissaoFiscalDevolucaoService` agora cria um registro real de
+  `NotaFiscalEntrada` para a rota de cliente não contribuinte, reaproveitando os módulos Fiscal
+  Saída (decisão de contribuinte) e Fiscal Entrada (numeração via `GeradorIdService`, persistência)
+  em vez de deixar a emissão como TODO — ver detalhe abaixo
 
-**Deliberadamente fora desta primeira versão** (ver Javadoc de `RegraElegibilidadeService` e
-`OrdemColetaService` para a lista completa):
+**Deliberadamente fora desta primeira versão** (ver Javadoc de `RegraElegibilidadeService`,
+`OrdemColetaService` e `EmissaoFiscalDevolucaoService` para a lista completa):
 - Exceções por marca/categoria específica (celular com chip, HP/Compaq, TeleVendas Retira em
   Loja, Click & Collect) e a regra de financiamento BNDES por condição de pagamento — o legado
   tem dezenas de ramos hardcoded para esses casos, não replicados aqui
-- Emissão fiscal real da NF de devolução/entrada (`entradaPJ`/`prepara_nf`, ~3.860 linhas de
-  cálculo tributário item a item) e a NF "S2" simplificada — dependem do módulo Fiscal Saída,
-  ainda não implementado nesta reescrita
+- **Emissão fiscal pela rota PJ contribuinte** (`entradaPJ`/`prepara_nf`, `trocas.prg:2384-
+  2703,6048-9911`, ~3.860 linhas de cálculo tributário item a item ICMS/IPI/PIS/COFINS) — a
+  própria Fase 2 marca essas rotinas como "não lidas linha a linha" e recomenda levantamento
+  dedicado antes de qualquer reimplementação; `EmissaoFiscalDevolucaoService` detecta essa rota e
+  lança uma exceção explícita em vez de fabricar o cálculo. Só a rota de cliente **não**
+  contribuinte (NF Série 2 simplificada, `DigNFS2`) está implementada.
+- O mapeamento de tipo de documento da rota PJ contribuinte (tabela `xtpOri`/`xtpNovo` de
+  `trocas.prg:5803-5804`) não está claramente extraído pela própria Fase 2 (lista valores de
+  destino sem pares origem→destino inequívocos) — não replicado sem leitura dedicada do
+  código-fonte
 - Vínculo de ORM com pedido "Troca por Crédito" (TP) usado como forma de pagamento em nova
   venda — depende do módulo Vendas/PDV
 - A incerteza sobre a regra de "cortesia perdida após a 2ª troca" (`SUPDIGCORT`) não é resolvida
@@ -1680,11 +1703,11 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 561 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 566 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 827 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+   - **Os 840 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 58 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
      Financeiro + 160 de Preços/Frete/Parâmetros + 179 de Integrações Externas/RH/Diversos + 55 de
      Lista de Casamento + 134 de Fiscal Saída + 92 de Fiscal Entrada/EDI) — não só compilam.
@@ -1786,8 +1809,10 @@ desenvolvimento/CI.)
    agendamento/efetivação de carga, `ECADMOVSAPC`/convenção `ICAMPO`) está deliberadamente fora
    pelo mesmo motivo de Fiscal Saída, ver "Deliberadamente fora desta leva" na seção do módulo.
    Todos os sub-temas de Integrações/RH/Diversos (10a-10d) já têm leva própria e estão fechados.
-5. Específico do módulo Trocas: implementar a emissão fiscal real da NF de devolução/entrada
-   usando os serviços do módulo Fiscal Saída agora disponíveis, e revisitar as exceções por
+5. Específico do módulo Trocas: a emissão fiscal real da NF de devolução (rota não contribuinte,
+   `EmissaoFiscalDevolucaoService`) já está implementada — falta (a) um levantamento dedicado de
+   `entradaPJ`/`prepara_nf` (`trocas.prg:2384-2703,6048-9911`) antes de portar a rota PJ
+   contribuinte, hoje bloqueada com exceção explícita; e (b) revisitar as exceções por
    categoria/marca deliberadamente deixadas de fora desta primeira versão.
 6. Específico do módulo Catálogo: decidir a formação de preço de venda (`revetb.prg`) — extrair
    as comissões hardcoded por tabela/linha para configuração explícita, validando cada uma com

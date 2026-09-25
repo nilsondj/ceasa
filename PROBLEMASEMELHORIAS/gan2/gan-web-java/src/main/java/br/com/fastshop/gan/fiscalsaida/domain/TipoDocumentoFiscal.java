@@ -33,6 +33,10 @@ public enum TipoDocumentoFiscal {
     N3,
     /** Bonificação ("BONIFV"). */
     RU,
+    /** Remessa, variante RB — fonte de mapeamento de tipo de devolução em
+     *  {@code DigNFS2} (módulo Trocas, `trocas.prg:453-1427`), significado exato não
+     *  aprofundado por esta Fase 2. */
+    RB,
     /** Fast Incentivos, variante W1. */
     W1,
     /** Fast Incentivos, variante W3. */

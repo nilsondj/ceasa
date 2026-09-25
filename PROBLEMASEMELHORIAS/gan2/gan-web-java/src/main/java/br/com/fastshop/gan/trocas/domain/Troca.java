@@ -1,6 +1,7 @@
 package br.com.fastshop.gan.trocas.domain;
 
 import br.com.fastshop.gan.cadastros.domain.Empresa;
+import br.com.fastshop.gan.fiscalsaida.domain.TipoDocumentoFiscal;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Embedded;
@@ -73,6 +74,20 @@ public class Troca {
 
     /** SDTEE no legado — data de entrega efetiva ao cliente (1º critério de {@code diasbase}). */
     private LocalDate nfOrigemDataEntrega;
+
+    /** {@code STIPDOC} da NF de venda original — resolvida pelo chamador na abertura da ficha
+     *  (a mesma limitação de "chave bruta, não FK" documentada para os campos {@code nfOrigem*}
+     *  acima se aplica). Usada por {@code MapeamentoTipoDocumentoDevolucaoService} para derivar
+     *  o tipo de documento da NF de devolução. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "tipo_documento_origem", length = 4)
+    private TipoDocumentoFiscal tipoDocumentoOrigem;
+
+    /** Referência solta (não {@code @ManyToOne}, mesmo padrão de {@link #nfOrigemNumero}) para a
+     *  {@code NotaFiscalEntrada} gerada por {@code EmissaoFiscalDevolucaoService} — preenchida só
+     *  depois de uma emissão bem-sucedida pela rota NF Série 2. */
+    @Column(name = "nota_fiscal_entrada_id")
+    private Long notaFiscalEntradaId;
 
     @Column(name = "codigo_cliente", length = 10)
     private String codigoCliente;
