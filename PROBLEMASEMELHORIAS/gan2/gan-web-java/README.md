@@ -1167,8 +1167,32 @@ automática (09c) e agendamento de carga/contabilização SAP (09d) ficam para e
   `myround()`) — mesma distinção truncamento-não-arredondamento já estabelecida no domínio fiscal
 - API REST ainda não exposta — serviços de cálculo/decisão puros, primeira leva do módulo
 
+**Implementado (09a, parte 2 — Cancelamento de Nota de Entrada):**
+- `TipoDocumentoBloqueadoCancelamentoEntradaService` — a lista fixa de tipos proibidos de
+  cancelamento (`canc_dev.prg:219-222`, `RFS36934`/"PCR Cancelamentos")
+- `ConsistenciaCancelamentoEntradaService` — os bloqueios de pré-condição de `canc_dev.prg`
+  (FBA, confirmação WMS) seguidos de `Consiste_Canc_Entrada` (já cancelado, mês fechado,
+  `CancNotaForaMes`, DV lançada no caixa, troca vinculada ativa), com curto-circuito na mesma
+  ordem do legado e as mensagens literais originais
+- A checagem de **prazo legal SEFAZ** dentro de `Consiste_Canc_Entrada` é a mesma regra 168h/24h
+  do lado de saída (`ganlib3.prg:16737-16769`, idêntica a `:16529-16548` conforme a própria Fase
+  2 confirma) — reaproveita `PrazoCancelamentoService` do módulo Fiscal Saída em vez de duplicar
+  a lógica; herda também o mesmo 🔴 achado de compliance não resolvido (prazo e bypass
+  administrativo são parâmetros de sistema, não constantes — ver seção equivalente em Fiscal
+  Saída)
+- API REST ainda não exposta — mesmo motivo da parte 1
+
 **Deliberadamente fora desta leva** (ver Javadoc/seção "Pontos que exigem validação humana" do
 documento de origem para a citação completa):
+- Os efeitos colaterais de efetivação do cancelamento (`canc_dev.prg:293-330`): recálculo de
+  preço de reposição no mesmo dia (`rmRPrecoSKU`), notificação de manifesto eletrônico
+  (`Envia_MDe_ONR`), cancelamento de Gift Card VTEX e a efetivação/desfazimento no WMS
+  (`wms_gera_efetiva_carga`) — só a decisão de **se pode cancelar** foi portada, não os efeitos
+  de integração que seguem a decisão
+- O vínculo com troca ativa (`ganlib3.prg:16795-16834+`) tem "lógica não totalmente lida — duas
+  implementações paralelas Oracle/legado" segundo a própria Fase 2; a condição de bloqueio foi
+  portada, mas a mensagem de bloqueio não é uma citação literal do legado (não confirmada pela
+  Fase 2)
 - Restrições de autorização/prazo hardcoded por nome de pessoa física e por marca de fornecedor
   descontinuada (`gan_1.prg:17734,17739-17744,18071-18083`) — mesmo antipadrão já documentado em
   outros módulos; a Fase 2 recomenda confirmar com o time de negócio antes de modelar como papel/
@@ -1556,14 +1580,14 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 535 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 539 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 753 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+   - **Os 764 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
      Financeiro + 160 de Preços/Frete/Parâmetros + 179 de Integrações Externas/RH/Diversos + 55 de
-     Lista de Casamento + 134 de Fiscal Saída + 18 de Fiscal Entrada/EDI) — não só compilam.
+     Lista de Casamento + 134 de Fiscal Saída + 29 de Fiscal Entrada/EDI) — não só compilam.
      Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões anteriores deste
      projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
