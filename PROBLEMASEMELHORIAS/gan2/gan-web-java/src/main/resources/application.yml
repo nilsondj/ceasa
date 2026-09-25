@@ -93,6 +93,16 @@ gan:
         valor-fixo: 5
       default:
         valor-fixo: 8
+    fastlife:
+      # Percentuais hardcoded sem régua no legado (ger_extrvend.prg:1239-1240,1466,1954,1998),
+      # extraídos aqui para configuração explícita — ver ComissaoCruzadaFastLifeService. Ponto de
+      # validação humana da Fase 2: confirmar com o negócio se o canal Fast Life Arquitetos ainda
+      # está em uso ativo (parece legado/baixo volume, dado o isolamento nas tabelas "FL"/"F7").
+      automacao-cruzada:
+        origem: 1.1
+        destino: 0.4
+      coordenador: 0.2
+      representante: 0.3
 
 ---
 spring:

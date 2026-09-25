@@ -255,6 +255,11 @@ ficam fora, ver abaixo.
   por categoria de item (acessório/produto/serviço/habilitação) e acréscimo por faturamento acima
   do teto — equivalente a `CalculaPeriodoVigenciaComissao`/`ComissaoMista_PercComissao`/
   `AcrescimoComissaoMista` (`lib_m1.prg`, `ger_extrvend.prg`)
+- `ComissaoCruzadaFastLifeService` — os três percentuais fixos de comissão cruzada do canal Fast
+  Life Arquitetos (repasse origem/destino 1,1%/0,4%, coordenador 0,2%, representante comercial
+  0,3%), extraídos para configuração explícita (`gan.comissoes.fastlife.*`) em vez de ficarem
+  hardcoded sem régua — só aplica os percentuais; a busca do registro de repasse/vigência
+  (`FFL_COMIS`/`FFL_COORD`/`REPRCOM`) é resolvida por quem chama
 - API REST: consulta/gravação de régua, cálculo de comissão de serviço, ciclo/percentual/
   acréscimo de Comissão Mista
 
@@ -276,10 +281,16 @@ completa):
 - `GravaExtrato()`/`EXTRVEND` (job batch que materializa cada evento comissionável) — upsert por
   chave natural com 23 parâmetros posicionais, 18 tipos de evento; não portado nesta primeira
   versão
-- Comissão cruzada Fast Life (coordenador 0,2%, representante comercial 0,3%, repasse
-  1,1%/0,4%) e Política de Remuneração de gerente (`AnalisaPoliticaRemuneracao`) — regimes
-  paralelos de bônus, cada um com sua própria tabela de origem não portada
-- Campanha "Produto Ouro" (`GOLDEN_PRODUCT`/`comissaoProdOuro`) e sua persistência em `VMBASE`
+- Política de Remuneração de gerente (`AnalisaPoliticaRemuneracao`, `ganlib5.prg:36222-36622`) —
+  regime de bônus totalmente separado da comissão do vendedor (piso "Fixar Gerente"/"Fixar
+  Vendedor" por item, classificação de acessório/serviço anexado, tabela de percentuais por
+  combinação de quantidade `PERC_POLITICA_REMUNERACAO`, rateio entre gerentes elegíveis) — porte
+  completo exigiria modelar 3 tabelas não mapeadas (`PERC_POLITICA_REMUNERACAO`,
+  `GOLDEN_PRODUCT`, `LOG_PED_FIXAR_PRECO`), maior que o que cabe numa leva de extração de
+  configuração; candidato a leva própria dedicada, não feito aqui
+- Campanha "Produto Ouro" (`GOLDEN_PRODUCT`/`comissaoProdOuro`) e sua persistência em `VMBASE` —
+  mesma dependência de tabela não mapeada acima; a comissão cruzada Fast Life (já implementada,
+  ver "Implementado") não depende dela e por isso foi extraída separadamente
 
 ## Módulo Financeiro
 
@@ -1724,12 +1735,12 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 572 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 574 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 874 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 58 de
-     Trocas e Devoluções + 61 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
+   - **Os 877 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 58 de
+     Trocas e Devoluções + 61 de Catálogo de Produtos + 38 de Vendas/PDV/Comissões + 41 de
      Financeiro + 160 de Preços/Frete/Parâmetros + 179 de Integrações Externas/RH/Diversos + 55 de
      Lista de Casamento + 134 de Fiscal Saída + 92 de Fiscal Entrada/EDI) — não só compilam.
      Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões anteriores deste
@@ -1840,11 +1851,14 @@ desenvolvimento/CI.)
    `PisoAbsolutoPrecoService`/`ValidacaoLimitesPrecoRevetbService`/`TagAprovacaoPrecoRevetbService`
    — falta validar com o time comercial a semântica de `BPRECO2`/`BPRECO3` e confirmar com o time
    de negócio o achado 🔴 de ausência de alçada humana na aprovação de preço (ver módulo).
-7. Específico do módulo Vendas/PDV/Comissões: antes de expandir para PDV/Caixa/TEF (`05a`),
-   validar com o time de negócio o achado 🔴 de `LancaFinanceira` (Oracle x DBF invertidos) — é
-   um bug de migração em potencial, não só uma decisão de design. Também mapear a rotina externa
-   `recal_comis` (pré-requisito do job batch `ger_extrvend`, não localizada na Fase 2) antes de
-   portar `GravaExtrato()`/`EXTRVEND`.
+7. Específico do módulo Vendas/PDV/Comissões: a comissão cruzada Fast Life já foi extraída para
+   configuração explícita (`ComissaoCruzadaFastLifeService`). Restam dois itens maiores, não
+   feitos por exigirem modelar tabelas de cadastro não mapeadas (não por decisão de negócio
+   pendente): a Política de Remuneração de gerente e a campanha "Produto Ouro" (ver módulo).
+   Antes de expandir para PDV/Caixa/TEF (`05a`), validar com o time de negócio o achado 🔴 de
+   `LancaFinanceira` (Oracle x DBF invertidos) — é um bug de migração em potencial, não só uma
+   decisão de design. Também mapear a rotina externa `recal_comis` (pré-requisito do job batch
+   `ger_extrvend`, não localizada na Fase 2) antes de portar `GravaExtrato()`/`EXTRVEND`.
 8. Específico do módulo Financeiro: antes de portar boletos bancários (07b), confirmar com o DBA a
    estrutura completa de `BOL_REGISTRO` (não documentada na Fase 1, reconstruída por uso no
    código) e decidir o redesenho de status de boleto (`RETBOLBRAD.STATUS='C'` significa sucesso E
