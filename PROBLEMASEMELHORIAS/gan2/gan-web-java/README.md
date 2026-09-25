@@ -1142,10 +1142,11 @@ Décimo primeiro módulo — uma expansão do escopo original de Fase 3 (que pla
 ver [`docs-claude/00-visao-geral.md`](../docs-claude/00-visao-geral.md)), decidida depois que o
 décimo módulo (Fiscal Saída) fechou todo o backlog então planejado. Baseado em
 [`docs-claude/business-rules/09-fiscal-entrada-edi-indice.md`](../docs-claude/business-rules/09-fiscal-entrada-edi-indice.md)
-(+ 09a, 09b) — cobre notas fiscais de entrada (`ERENT`/`ERECOMP`/`EREMAT_CP`): compra, devolução
-de venda, e a decisão "só livro fiscal"; e o núcleo de custo por filial/rebate de fornecedor
-(`ECREPOSUF`/`ECREBATE`/`ECREBPOS`). O motor de EDI de reposição automática (09c) e agendamento de
-carga/contabilização SAP (09d) ficam para extensões futuras.
+(+ 09a, 09b, 09c) — cobre notas fiscais de entrada (`ERENT`/`ERECOMP`/`EREMAT_CP`): compra,
+devolução de venda, e a decisão "só livro fiscal"; o núcleo de custo por filial/rebate de
+fornecedor (`ECREPOSUF`/`ECREBATE`/`ECREBPOS`); e o algoritmo de "quanto repor" do motor EDIFAT
+(`EDICPG`/`EDISVEN`) e o gate de venda contra saldo `EDIDISP`. Agendamento de carga em doca e
+contabilização SAP (09d) fica para uma extensão futura.
 
 **Implementado (09a, parte 1 — Fluxo de Nota de Entrada):**
 - `NotaFiscalEntrada` — cabeçalho de `ERENT` (subconjunto desta primeira leva, mesmo princípio de
@@ -1203,6 +1204,27 @@ carga/contabilização SAP (09d) ficam para extensões futuras.
   posição ou um usuário master pode excluir fisicamente uma posição de rebate com vigência futura
 - API REST ainda não exposta — mesmo motivo das levas anteriores
 
+**Implementado (09c — Algoritmo de Reposição Automática e Gate de Venda EDI):**
+- `QuantidadeSugeridaReposicaoService`/`CoberturaReposicaoService` — os 3 passos do algoritmo de
+  "quanto repor" do motor EDIFAT (`edifat.prg`): quantidade sugerida a partir de `EDISVEN`
+  (**inclui o achado 🔴 replicado literalmente**: possível dupla contagem de `GDAY` quando o
+  produto tem `EQTVENDMED` projetado, não corrigido — ver Javadoc), cobertura como o **maior**
+  entre a quantidade sugerida e o estoque mínimo fixo (não um OU exclusivo, apesar de como as
+  telas de consulta/manutenção dão a entender), e a decisão final de gerar pedido
+- `GateVendaSaldoEdiService` — equivalente a `ChkSaldoEDI()`: o gate de venda no PDV/pré-venda
+  contra o saldo de `EDIDISP` (livro-razão de disponibilidade negociada com o fornecedor — **não**
+  uma lista de produtos participantes, correção de uma leitura equivocada da Fase 1), com a
+  liberação por `DLIMITAVF="N"`
+- `StatusDisponibilidadeEdiService` — a tradução em tela de `EDIDISP.DSTATUS`/`EDIASPACK`
+  (`cm_most_estoq.prg`), com a regra "Pack 0" sobrepondo todas as demais
+- `FornecedorParticipaReposicaoAutomaticaService` — equivalente a `fornedi()`: só fornecedores com
+  `EDIGER.EXECUTOR="EDIFAT"` (o motor que calcula e gera pedido — distinto do motor "EDI" que só
+  exporta relatório de estoque/venda estilo VMI, dois motores que a Fase 1 tratava como um só)
+  podem ter parametrização de `EDICPG` gravada
+- `ExpurgoDisponibilidadeEdiService` — o expurgo de `EDIDISP` exige as **duas** datas antigas
+  simultaneamente (E, não OU) — replicado literalmente, achado de validação humana não resolvido
+- API REST ainda não exposta — mesmo motivo das levas anteriores
+
 **Deliberadamente fora desta leva** (ver Javadoc/seção "Pontos que exigem validação humana" do
 documento de origem para a citação completa):
 - Os efeitos colaterais de efetivação do cancelamento (`canc_dev.prg:293-330`): recálculo de
@@ -1244,10 +1266,18 @@ documento de origem para a citação completa):
   pelas tabelas legadas documentadas nem por esta leva; a fórmula de valor base do rebate (`BTIP`
   R/M, seção 4.1 do documento de origem) não foi portada por ter uma variável (`nUnitBase` no
   ramo "R") cuja inicialização não está no trecho lido pela própria Fase 2
-- 09c (EDI de reposição automática — inclui o achado 🔴, quarto caso confirmado do projeto, de
-  aprovação automática de pedido de compra sem gate humano em `edifat.prg`) e 09d (carga/doca e
-  contabilização SAP — `FSAPCTB` é alimentada só por importação de arquivo externo, não por um
-  motor de geração de lançamentos)
+- Resto de 09c: **o achado 🔴, quarto caso confirmado do projeto, de aprovação automática de
+  pedido de compra sem gate humano em `edifat.prg`** (o pedido nasce já `APROVADO_PARA_ENVIO_AO_
+  FORNECEDOR`, pulando `PENDENTE_APROVACAO`) — só a decisão de **quanto**/**se deve** repor foi
+  portada, não a geração/auto-aprovação do pedido de compra (`JCADOC`/`JCOMP`) em si; também fora:
+  os dois motores de importação/exportação de arquivo texto (`edi.prg`, `ediimp.prg`, incluindo os
+  dois bugs de variável confirmados — `frsaid->stipdoc` em vez do tipo da devolução, e `cSql` não
+  declarada em `ediimp.prg:302`), a apuração de venda média com ajuste de ruptura/sazonalidade
+  (`edi_svendas.prg`, Passo 1 do algoritmo — recebida aqui já resolvida pelo chamador), a baixa de
+  saldo `AtuSaldoEDI` (ordem de escolha de fornecedor, efeitos colaterais de e-mail) e o
+  tratamento especial do CD "6V"/Just in Time
+- 09d (carga/doca e contabilização SAP — `FSAPCTB` é alimentada só por importação de arquivo
+  externo, não por um motor de geração de lançamentos)
 
 ## Decisões de design que precisam de validação do time de negócio antes de produção
 
@@ -1609,14 +1639,14 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 547 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 553 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 785 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+   - **Os 809 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
      Financeiro + 160 de Preços/Frete/Parâmetros + 179 de Integrações Externas/RH/Diversos + 55 de
-     Lista de Casamento + 134 de Fiscal Saída + 50 de Fiscal Entrada/EDI) — não só compilam.
+     Lista de Casamento + 134 de Fiscal Saída + 74 de Fiscal Entrada/EDI) — não só compilam.
      Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões anteriores deste
      projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
@@ -1666,9 +1696,10 @@ desenvolvimento/CI.)
    NFS-e, retorno assíncrono SEFAZ, IBS/CBS) está deliberadamente fora por exigir leitura
    dedicada ou depender de código externo (Karaf), não por ser "próximo candidato" — ver
    "Deliberadamente fora desta primeira versão" na seção do módulo. Módulo Fiscal Entrada/EDI
-   (09a, 09b) cobre o fluxo/cancelamento de nota de entrada e as regras de decisão de custo por
-   filial/rebate de fornecedor — EDI de reposição automática (09c) e carga/doca/contabilização SAP
-   (09d) ainda sem leva própria. Todos os sub-temas de Integrações/RH/Diversos (10a-10d) já têm
+   (09a, 09b, 09c) cobre o fluxo/cancelamento de nota de entrada, as regras de decisão de custo
+   por filial/rebate de fornecedor e o algoritmo de "quanto repor"/gate de venda EDI — carga/doca/
+   contabilização SAP (09d) ainda sem leva própria. Todos os sub-temas de Integrações/RH/Diversos
+   (10a-10d) já têm
    leva própria e estão fechados.
 5. Específico do módulo Trocas: implementar a emissão fiscal real da NF de devolução/entrada
    usando os serviços do módulo Fiscal Saída agora disponíveis, e revisitar as exceções por
