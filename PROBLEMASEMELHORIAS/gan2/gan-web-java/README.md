@@ -1,9 +1,12 @@
 # gan-cadastros
 
-Reescrita em **Java (Spring Boot)** de dez módulos do sistema GAN (ERP legado em
+Reescrita em **Java (Spring Boot)** de onze módulos do sistema GAN (ERP legado em
 xHarbour/Harbour da Fast Shop S.A.): **Cadastros**, **Estoque**, **Trocas e Devoluções**,
 **Catálogo de Produtos**, **Vendas/PDV/Comissões**, **Financeiro**, **Preços/Frete/Parâmetros**,
-**Integrações Externas/RH/Diversos**, **Lista de Casamento** e **Fiscal Saída**.
+**Integrações Externas/RH/Diversos**, **Lista de Casamento**, **Fiscal Saída** e **Fiscal Entrada
+e EDI de Compras**. Os primeiros dez seguem o escopo original de Fase 3 definido em
+[`docs-claude/00-visao-geral.md`](../docs-claude/00-visao-geral.md); Fiscal Entrada/EDI é uma
+expansão desse escopo, decidida após o décimo módulo fechar todo o backlog planejado.
 
 Pipeline seguido para cada módulo:
 
@@ -889,7 +892,7 @@ completa):
 
 ## Módulo Fiscal Saída
 
-Décimo e último módulo do pipeline. Baseado em
+Décimo módulo do pipeline, e o último do escopo original de Fase 3. Baseado em
 [`docs-claude/business-rules/02-fiscal-saida-indice.md`](../docs-claude/business-rules/02-fiscal-saida-indice.md)
 (+ 02a, 02b, 02c, 02d) — o próprio índice da Fase 2 descreve este como "o módulo de maior risco de
 compliance fiscal documentado até agora". Esta leva cobre a resolução do bloqueador de compliance
@@ -1132,6 +1135,66 @@ completa):
   função inteira e recomenda levantamento dedicado antes de uma reimplementação completa)
 - Pendência de captura de IMEI/hexadecimal e "self-healing" automático de rejeição de NFC-e/SAT/MFE
   (restauração de pedido sob número novo)
+
+## Módulo Fiscal Entrada e EDI de Compras
+
+Décimo primeiro módulo — uma expansão do escopo original de Fase 3 (que planejava dez módulos,
+ver [`docs-claude/00-visao-geral.md`](../docs-claude/00-visao-geral.md)), decidida depois que o
+décimo módulo (Fiscal Saída) fechou todo o backlog então planejado. Baseado em
+[`docs-claude/business-rules/09-fiscal-entrada-edi-indice.md`](../docs-claude/business-rules/09-fiscal-entrada-edi-indice.md)
+(+ 09a) — cobre notas fiscais de entrada (`ERENT`/`ERECOMP`/`EREMAT_CP`): compra, devolução de
+venda, e a decisão "só livro fiscal". Custo/reposição/rebate (09b), o motor de EDI de reposição
+automática (09c) e agendamento de carga/contabilização SAP (09d) ficam para extensões futuras.
+
+**Implementado (09a, parte 1 — Fluxo de Nota de Entrada):**
+- `NotaFiscalEntrada` — cabeçalho de `ERENT` (subconjunto desta primeira leva, mesmo princípio de
+  profundidade-sobre-amplitude do resto do pipeline)
+- `RestricaoTipoDocumentoAutomaticoService` — equivalente a `if lAutom .and. C1 != "AG"`
+  (`Reg_NF_Estoq`): entrada automática (EDI) só aceita `TTIPDOC = "AG"`; `"CG"` só manual
+- `DuplicidadeNotaEntradaService` — a checagem de NF duplicada por fornecedor (`lxm`/`lxm1`),
+  com os dois níveis de severidade do legado (aviso para série diferente, bloqueio hard para
+  mesma série — e mesmo CFOP quando a régua `_PERMITE_NF_REPET` está ligada)
+- `PrazoDevolucaoVendaService` — o prazo de 45 dias ("art. 452") de devolução de venda, com a
+  mesma exceção-por-usuário-resolvida-pelo-chamador já usada em `PrazoCancelamentoService`
+- `VinculoDevolucaoVendaService` — o vínculo bidirecional gravado em `FRSAID` (`SNFENTR`/
+  `SSERIE_DV`) logo após a emissão da NF de devolução
+- `DecisaoRegistroFiscalEntradaService` — a escolha `ERECOMP` (movimenta estoque) vs.
+  `EREMAT_CP` (só livro fiscal) modelada explicitamente como decisão de caminho de processamento
+  na entrada do fluxo (não condição por item), cobrindo os seis pontos de chamada de
+  `Reg_NF_Ent_LF` documentados na Fase 2
+- `CalculoImpostoLivroFiscalService` — os cálculos de ICMS/IPI/base de PIS-COFINS de
+  `Reg_NF_Ent_LF`, reaproveitando `ArredondamentoFiscalService#truncar` (módulo Fiscal Saída,
+  `myround()`) — mesma distinção truncamento-não-arredondamento já estabelecida no domínio fiscal
+- API REST ainda não exposta — serviços de cálculo/decisão puros, primeira leva do módulo
+
+**Deliberadamente fora desta leva** (ver Javadoc/seção "Pontos que exigem validação humana" do
+documento de origem para a citação completa):
+- Restrições de autorização/prazo hardcoded por nome de pessoa física e por marca de fornecedor
+  descontinuada (`gan_1.prg:17734,17739-17744,18071-18083`) — mesmo antipadrão já documentado em
+  outros módulos; a Fase 2 recomenda confirmar com o time de negócio antes de modelar como papel/
+  permissão, não portar os nomes literalmente
+- `entrada_autom()` — item fictício gravado em `EREMAT_CP` (código `40`, R$ 0,01) com comentário
+  `// Confirmar` do próprio autor original no legado — não portado sem validação fiscal explícita
+- `corretor_nfe.prg` — o corretor de NFe de entrada rejeitada por casamento de texto livre da
+  mensagem SEFAZ, incluindo as duas correções que alteram cadastro de terceiro
+  (`SCADGER->RINSC`/`RME`) como efeito colateral permanente — mesmo achado 🟡 já documentado no
+  índice do módulo; portar exigiria primeiro migrar para código de erro estruturado da SEFAZ
+- `Cancela_NF` (`ganlib3.prg:10464-16259`, ~5.800 linhas, compartilhada entre saída e entrada) —
+  só o núcleo do lado de saída foi lido/portado em Fiscal Saída (02c); o ramo de entrada
+  (estorno de estoque, reversão contábil) não foi lido em profundidade nesta rodada da Fase 2
+- Contabilização (`atualizabasectb.prg`) e as extrações fiscais EFD/SPED vivas
+  (`extracao_robo.prg`/`extr_nf_es_filiais.prg`) — ambas não lidas em profundidade pela própria
+  Fase 2; a primeira tem inclusive um comentário de conta contábil suspeito de estar copiado do
+  lado de saída (achado #8 do documento de origem)
+- API POSA (`api-posa.prg`, `geraNfAntecipado()`) — a própria Fase 2 marca como possível código
+  incompleto/inalcançável (opera sobre uma variável nunca populada antes do uso)
+- 09b (custo de reposição/rebate — inclui o achado 🔴 de que o controle de limite de rebate nunca
+  foi de fato operacionalizado, e que o rebate em tempo real de venda migrou para um schema
+  paralelo `RB_FICHA_REBATE*` não coberto pelas tabelas legadas documentadas), 09c (EDI de
+  reposição automática — inclui o achado 🔴, quarto caso confirmado do projeto, de aprovação
+  automática de pedido de compra sem gate humano em `edifat.prg`) e 09d (carga/doca e
+  contabilização SAP — `FSAPCTB` é alimentada só por importação de arquivo externo, não por um
+  motor de geração de lançamentos)
 
 ## Decisões de design que precisam de validação do time de negócio antes de produção
 
@@ -1493,14 +1556,16 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 522 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 535 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
-     Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída) compilam sem erro.
-   - **Os 735 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+     Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
+     compilam sem erro.
+   - **Os 753 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
      Financeiro + 160 de Preços/Frete/Parâmetros + 179 de Integrações Externas/RH/Diversos + 55 de
-     Lista de Casamento + 134 de Fiscal Saída) — não só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem
-     usada nas sessões anteriores deste projeto, na ausência de `mvn`).
+     Lista de Casamento + 134 de Fiscal Saída + 18 de Fiscal Entrada/EDI) — não só compilam.
+     Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões anteriores deste
+     projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
      - `Set.of(...).contains(null)` lança `NullPointerException` em Java moderno (diferente de
        um `HashSet`) — `RegraElegibilidadeService` (Trocas) chamava isso diretamente com
@@ -1547,8 +1612,10 @@ desenvolvimento/CI.)
    cancelamento — o que resta dele (montagem/transmissão real de XML, layouts municipais de
    NFS-e, retorno assíncrono SEFAZ, IBS/CBS) está deliberadamente fora por exigir leitura
    dedicada ou depender de código externo (Karaf), não por ser "próximo candidato" — ver
-   "Deliberadamente fora desta primeira versão" na seção do módulo. Sub-temas ainda sem leva
-   própria: o restante de 10c (FCORREIO/EFABRIC/FOPECEL/CTRLARQM), RH (10d).
+   "Deliberadamente fora desta primeira versão" na seção do módulo. Módulo Fiscal Entrada/EDI
+   (09a, parte 1) cobre o fluxo de nota de entrada — custo/reposição/rebate (09b), EDI de
+   reposição automática (09c) e carga/doca/contabilização SAP (09d) ainda sem leva própria. Todos
+   os sub-temas de Integrações/RH/Diversos (10a-10d) já têm leva própria e estão fechados.
 5. Específico do módulo Trocas: implementar a emissão fiscal real da NF de devolução/entrada
    usando os serviços do módulo Fiscal Saída agora disponíveis, e revisitar as exceções por
    categoria/marca deliberadamente deixadas de fora desta primeira versão.
