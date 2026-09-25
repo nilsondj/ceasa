@@ -1736,6 +1736,48 @@ documento de origem para a citação completa):
     tratamento de retorno assíncrono — não assumir que o mapeamento legado documentado ainda
     reflete o comportamento vigente.
 
+**Itens 77-81 — resultado da varredura dedicada de "aprovação automática sem gate humano"** (item
+9 dos "Próximos passos", solicitada depois dos 3 primeiros casos confirmados — `revetb.prg`/
+Catálogo, `edifat.prg`/Financeiro-Fiscal Entrada, `rtabelaE`/Preços): a varredura sistemática de
+todos os documentos de Fase 2 encontrou **mais 3 casos do mesmo padrão estrutural** (tag/campo de
+aprovação preenchido incondicionalmente, sem alçada humana real) e **2 achados relacionados, mas
+de mecanismo distinto** (gate humano ausente ou efetivamente contornado, não uma tag automática).
+Nenhum dos 5 foi implementado nesta reescrita — são só documentados aqui, como os demais achados
+de validação humana.
+
+77. **`ger_nfdeb.prg` gera Nota de Débito de rebate 100% automaticamente** (Financeiro, 07c) — a
+    rotina batch diária grava `JMANUAL := .F.` e não preenche nenhum dos campos de aprovação do
+    data-model (`JAPROVADA`/`JDTAPROVA`/`JUSRAPROVA`), mesmo gerando uma cobrança financeira real
+    contra o fornecedor. Confirmar com a área financeira/fiscal se isso é aceitável antes de
+    portar `07c` (`docs-claude/business-rules/07c-pedido-compra-nota-debito.md:242-249,343-352`).
+78. **Lançamento manual de pontos de campanha em `RHVEND` sem segunda validação** (RH, 10d) — o
+    operador digita/remove pontos (moeda interna usável como pagamento no PDV) com apenas uma
+    autoconfirmação `S/N` própria, sem checar contra vendas reais e sem trilha de auditoria
+    (`TAC_GeraLog` não é chamado). O próprio documento de origem já classifica isso como
+    "aprovação automática sem gate humano" (`docs-claude/business-rules/10d-rh-ponto-eletronico-pontos-vendedor.md:333-353`).
+79. **`TAC_LiberarHE` — autoliberação de hora extra pelo próprio funcionário** (RH, 10d) — dentro
+    de uma janela de tolerância (30 min padrão), o funcionário libera sua própria hora extra sem
+    autenticação de gerente; impacta folha de pagamento, mesmo padrão estrutural dos demais
+    (`docs-claude/business-rules/10d-rh-ponto-eletronico-pontos-vendedor.md:202-208`).
+80. **`getCredits` (`api-credit.prg`) — API de consulta com efeito colateral de escrita** (Financeiro,
+    fora de escopo) — uma API documentada como "somente leitura" desfaz automaticamente uma
+    reserva de crédito (`RUSERBX := "site"`) sem revisão humana; parece mais anomalia de design do
+    que aprovação automática deliberada, mas muda estado financeiro sem gate
+    (`docs-claude/business-rules/07a-contas-receber-liberacao-credito.md:433-444,501-505,626-628`).
+81. **Aprovação fiscal de `regrastrib.prg` contornada por heurística de texto livre** (Catálogo,
+    06b, fora de escopo) — existe um humano aprovando/rejeitando, mas ao aprovar o sistema tenta
+    auto-aplicar a regra em `FICM_DTGRP` via correspondência de substring em texto livre
+    (`apelido` contendo "COMPRA"/"INDUSTRIA"/"VAREJISTA" + um de 9 pares de UF hardcoded) — o
+    próprio documento chama isso de "dívida técnica de alto risco": o gate existe, mas não revisa
+    de fato a alíquota/MVA aplicada (`docs-claude/business-rules/06b-produto-servico-linha-fiscal.md:344-397`).
+
+**Pendência não resolvida pela varredura**: a divergência de inventário físico (`EINV`/
+`gan_wms.prg`, módulo Estoque) tem comparação sistema×contagem física confirmada, mas a Fase 2 não
+determinou se o tratamento é ajuste automático ou aprovação manual — marcado
+`[INFERÊNCIA]`/não confirmado, precisa de leitura dedicada de `gan_wms.prg` (~linhas 1800-4700)
+antes de poder classificar como um 6º caso ou descartar
+(`docs-claude/business-rules/03c-custo-medio-reserva-inventario.md:541-552`).
+
 ## Como rodar
 
 Este ambiente de geração **não tinha Maven instalado**, então o build completo (`mvn`) não pôde
@@ -1830,7 +1872,7 @@ desenvolvimento/CI.)
 
 ## Próximos passos sugeridos
 
-1. Resolver as 76 decisões de design listadas acima com o time de negócio.
+1. Resolver as 81 decisões de design listadas acima com o time de negócio.
 2. Expandir a cobertura de integração além de `GanCadastrosApplicationIT` (contexto completo +
    Flyway + mapeamento JPA) e `EntityPersistenceRoundTripIT` (persiste/relê 9 entidades reais de
    8 módulos distantes — juntos, pegaram os dois bugs estruturais descritos em "Como rodar") para
@@ -1875,12 +1917,15 @@ desenvolvimento/CI.)
    modelo "com registro" depende de confirmar com o DBA a estrutura completa de `BOL_REGISTRO`
    (não documentada na Fase 1). Também falta decidir o redesenho de status de boleto
    (`RETBOLBRAD.STATUS='C'` significa sucesso E erro terminal, indistinguíveis sem olhar `OBS`).
-9. Específico do módulo Preços/Frete/Parâmetros: antes de expandir para Tabela de Preço (08b),
-   fazer a varredura dedicada — já recomendada nos módulos Catálogo/Financeiro/Preços — por todos
-   os pontos de "aprovação automática sem gate humano" (agora 3 casos confirmados:
-   `revetb.prg`/Catálogo, `edifat.prg`/Financeiro, `rtabelaE`/Preços). Antes de usar `CfopService`
-   com dados reais, popular `SufixoCfop` a partir da tabela `_RNOP`/dados de produção e confirmar
-   com o time fiscal a decisão já tomada aqui sobre o bug `[C3]` (ver decisão de design 20).
+9. Específico do módulo Preços/Frete/Parâmetros: a varredura dedicada por pontos de "aprovação
+   automática sem gate humano" **já foi feita** (não apenas recomendada) — encontrou mais 3 casos
+   do mesmo padrão além dos 3 originais (`revetb.prg`/Catálogo, `edifat.prg`/Financeiro,
+   `rtabelaE`/Preços) e 2 achados relacionados de mecanismo distinto; ver decisões de design
+   77-81 para a lista completa e a única pendência que restou sem classificar
+   (`EINV`/`gan_wms.prg`, módulo Estoque). Antes de usar `CfopService` com dados reais, ainda
+   falta popular `SufixoCfop` a partir da tabela `_RNOP`/dados de produção e confirmar com o time
+   fiscal a decisão já tomada aqui sobre o bug `[C3]` (ver decisão de design 20) — essa parte
+   continua bloqueada por depender de dados de produção, não é algo que a varredura resolvesse.
 10. Específico do módulo Integrações/RH/Diversos (10a-10d agora todos com leva própria, incluindo
     devolução ao fornecedor `PDEVCOMP`): confirmar o algoritmo real de `valida_char()` (decisão de
     design 25) e decidir se o evento 16/reabertura automática de ficha (decisão 23) deve ser
