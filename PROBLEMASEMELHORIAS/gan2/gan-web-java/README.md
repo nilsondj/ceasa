@@ -1725,6 +1725,13 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
    - Com as duas correções, o contexto sobe e repositórios de módulos deliberadamente distantes
      do pacote `cadastros` (Estoque, Trocas, Fiscal Saída, Fiscal Entrada, Lista de Casamento,
      Assistência Técnica) respondem a consultas reais sem erro de mapeamento ou schema.
+   - **`EntityPersistenceRoundTripIT`** vai um passo além: `findAll()` num banco vazio nunca
+     executa um `INSERT`, então não pega problemas que só aparecem gravando de verdade. Este
+     teste persiste e relê uma instância real de `Pessoa` (Cadastros), `Produto` (Estoque, chave
+     composta `@EmbeddedId`), `ListaCasamento` (identity column), `Troca` (Trocas, enums +
+     `@Embedded`) e `NotaFiscalEntrada` (Fiscal Entrada, enum) — cobrindo justamente os padrões
+     de mapeamento (chave composta, coluna gerada, enum, `@Version`) mais arriscados de quebrar
+     silenciosamente. Passa limpo depois das duas correções acima.
 3. **Confirmação independente**: um `target/surefire-reports/` de uma execução real de `mvn test`
    (feita fora desta sessão, provavelmente pelo usuário num ambiente com Maven) foi encontrado no
    projeto, cobrindo os 24 testes originais de Cadastros — **0 falhas**, batendo exatamente com a
@@ -1755,10 +1762,12 @@ desenvolvimento/CI.)
 ## Próximos passos sugeridos
 
 1. Resolver as 76 decisões de design listadas acima com o time de negócio.
-2. Expandir a cobertura de integração além do smoke test `GanCadastrosApplicationIT`
-   (`@SpringBootTest`, sobe o contexto completo + Flyway + mapeamento JPA — foi o que pegou os
-   dois bugs estruturais descritos em "Como rodar") para `@DataJpaTest`/`@WebMvcTest` por módulo,
-   cobrindo queries customizadas dos repositórios e os endpoints REST já expostos.
+2. Expandir a cobertura de integração além de `GanCadastrosApplicationIT` (contexto completo +
+   Flyway + mapeamento JPA) e `EntityPersistenceRoundTripIT` (persiste/relê uma entidade real de
+   5 módulos distantes — juntos, pegaram os dois bugs estruturais descritos em "Como rodar") para
+   `@DataJpaTest`/`@WebMvcTest` por módulo, cobrindo as entidades ainda não exercitadas (a grande
+   maioria — só 5 das dezenas de entidades do projeto têm round-trip real hoje), queries
+   customizadas dos repositórios, e os endpoints REST já expostos.
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
    (`gan-web`?), já que o projeto cresceu além do módulo Cadastros — adiado para não causar
    churn desnecessário enquanto o projeto ainda está em fase de prova de conceito.
