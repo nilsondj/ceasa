@@ -894,10 +894,10 @@ Décimo e último módulo do pipeline. Baseado em
 (+ 02a, 02b) — o próprio índice da Fase 2 descreve este como "o módulo de maior risco de
 compliance fiscal documentado até agora". Esta leva cobre a resolução do bloqueador de compliance
 mais citado do projeto inteiro (`IsContribuinte`), o núcleo de emissão de 02a (numeração/série de
-documento e decisão de canal) e duas partes de 02b: o ICMS da operação própria (alíquota, fator de
-redução de base, base/valor, reaproveitamento em devoluções) e o ICMS-ST (MVA/MVA ajustada,
-aplicabilidade, base/valor). DIFAL/Partilha/FCP/PIS-COFINS/IBS-CBS (resto de 02b), SEFAZ/
-cancelamento (02c) e NFS-e/RPS (02d) ficam para extensões futuras deste módulo — ver README.
+documento e decisão de canal) e praticamente todo o 02b: ICMS da operação própria, ICMS-ST,
+DIFAL/Partilha (EC 87/2015) e PIS/COFINS (com as 3 regras de exclusão do ICMS da base por
+vigência). Só IBS/CBS (Reforma Tributária) fica deliberadamente fora — ver justificativa abaixo.
+SEFAZ/cancelamento (02c) e NFS-e/RPS (02d) ficam para extensões futuras deste módulo — ver README.
 
 **Achado que reverte um bloqueador documentado em três lugares da Fase 2**: `IsContribuinte`
 (`ganlib4.prg:72015-72044`) foi citado como tendo um "marcador de conflito de merge CVS não
@@ -975,6 +975,41 @@ alíquota de ISS) — apenas remove o `IsContribuinte` da lista de bloqueadores.
   base final) já sinalizada pela Fase 2 como merecendo dupla-checagem, sem "corrigir" por suposição
 - API REST ainda não exposta — mesmo motivo de 02b parte 1
 
+**Implementado (02b, parte 3 — DIFAL/Partilha e PIS/COFINS):**
+- `EhPartilhaService` — equivalente a `EhPartilha()`: as cinco condições cumulativas de
+  elegibilidade (vigência de data, interestadual, não contribuinte, tipo de movimento elegível,
+  não é retirada em loja NFe v4.00)
+- `PercentualPartilhaIcmsService` — calendário de transição EC 87/2015 (40/60/80/100% por ano) e a
+  regra "100% para destino desde 2019", tratada como caso explícito (não apenas decorrência da
+  aritmética) para evitar um resíduo de arredondamento entre o valor truncado do DIFAL e o valor
+  arredondado da parte de destino — ver decisão de design abaixo
+- `CalculoDifalPartilhaService` — equivalente a `CalcICMSPartilha()` (versão de produção,
+  `ganlib6.prg`, **não** a variante simplificada `My_CalcICMSPartilha` de `duas_calc_icmspro.prg`
+  que a Fase 2 recomenda explicitamente não usar como referência), incluindo o ajuste específico
+  da Bahia (FCP calculado mesmo com base zerada) e as três zeragens (produto imune, exclusão de
+  partilha com `LANCAMARGEM='S'`, FCP inelegível)
+- `AliquotaPisCofinsService` — alíquotas-padrão do regime não-cumulativo (PIS 1,65%/COFINS 7,6%,
+  Lucro Real) e as zeragens por exceção (monofásico/ST/matéria-prima do bem, linha Car Audio)
+- `BaseCalculoPisCofinsService` — as três regras de exclusão do ICMS da base de PIS/COFINS ("tese
+  do século", RE 574.706/STF) que coexistem por vigência de data — a regra vigente é recebida já
+  resolvida pelo chamador, ver decisão de design abaixo
+- API REST ainda não exposta — mesmo motivo das partes anteriores
+
+**Decisão de design em `PercentualPartilhaIcmsService`/`CalculoDifalPartilhaService`**: desde
+2019, 100% do DIFAL vai para a UF de destino por definição — mas se essa regra fosse deixada
+apenas como decorrência aritmética (`remetente = difal − destino`), um resíduo de arredondamento
+entre o `DIFAL` truncado (`MyRound`) e o valor de destino arredondado (`Round`, mesma correção
+`PR34375` do ICMS-ST/operação própria) poderia deixar a UF remetente com um centavo residual
+positivo ou negativo em vez de exatamente zero. `partilhaIntegralParaDestino(ano)` força zero
+explicitamente nesse caso, replicando a intenção do `se ano_da_NF >= 2019` do legado.
+
+**Decisão de design em `BaseCalculoPisCofinsService`**: a Fase 2 confirma que a regra vigente
+(`"0"`/`"1"`/`"2"`) é decidida por uma tabela Oracle de vigência por data
+(`VIGENCIA_R_SAI_EXC_ICMS`) não lida nesta análise — **não é possível afirmar, sem consultar o
+banco de produção, qual regra vale para uma data histórica específica**. Este serviço implementa
+as três fórmulas fielmente, mas recebe a regra já resolvida (`RegraExclusaoIcmsBasePisCofins`),
+em vez de tentar adivinhar a vigência.
+
 **Correção/decisão de design em `ArredondamentoFiscalService` (02b)**: a Fase 2 documenta um caso
 real de rejeição de NFe pela SEFAZ (`PR34375`) causado pela inconsistência entre `MyRound`
 (truncamento) e `Round`/`Round_Tx` (arredondamento) dentro da mesma função de cálculo, e recomenda
@@ -987,13 +1022,19 @@ truncamento).
 
 **Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
 completa):
-- Resto de 02b — DIFAL/Partilha (`CalcICMSPartilha`, calendário EC 87/2015), FCP/FCP-ST fora do
-  já coberto em ICMS-ST, PIS/COFINS (3 regimes de exclusão de ICMS da base vigentes por data em
-  tabela Oracle não lida, `VIGENCIA_R_SAI_EXC_ICMS`) e IBS/CBS (Reforma Tributária, "em
-  desenvolvimento ativo" segundo a própria Fase 2, com alíquotas-default que parecem placeholders
-  de homologação). Dentro de ICMS-ST: a checagem de convênio/protocolo interestadual
-  (`Apl_ST_Transf_Interest`) e a relação exata entre `IsContribuinte` e aplicabilidade de ST (a
-  Fase 2 não formaliza uma condição booleana explícita)
+- Resto de 02b — **IBS/CBS (Reforma Tributária, EC 132/2023)** deliberadamente não portado: a
+  própria Fase 2 descreve essa área do código-fonte como "em desenvolvimento ativo" (mudanças de
+  novembro/2025 a março/2026), sem localizar a lógica de convivência/transição com os tributos
+  tradicionais (2026-2032) nem confirmar que as alíquotas-default (IBS-UF 0,1%, CBS 0,9%) são
+  regra de negócio permanente e não placeholders de homologação — portar um cálculo fiscal para um
+  alvo que a própria fonte da verdade considera instável arriscaria fabricar uma regra que já
+  estará errada quando a reforma se estabilizar; também não localizado: Imposto Seletivo (nenhuma
+  rotina de cálculo encontrada, só menções de campo). Dentro de ICMS-ST: a checagem de convênio/
+  protocolo interestadual (`Apl_ST_Transf_Interest`) e a relação exata entre `IsContribuinte` e
+  aplicabilidade de ST (a Fase 2 não formaliza uma condição booleana explícita). Dentro de PIS/
+  COFINS: a composição completa de `vOutro` (múltiplas exceções condicionais por tipo de
+  documento/filial) e `Aliquota_Diferenciada_Piscofins` (imunidade/alíquota zero/diferenciada por
+  NCM+UF, ponto de chamada não localizado pela própria Fase 2)
 - SEFAZ/cancelamento/monitoramento (02c) — inclui o achado 🔴 confirmado de dessincronização real
   entre `FRSAID.SCANC` e o cancelamento efetivo na SEFAZ (ticket de produção `RITM0044085`) e as 4
   cópias divergentes de `Gera_Nfe` espalhadas pelo código-fonte
@@ -1330,6 +1371,15 @@ completa):
     53819-53861`) sem detalhar completamente as condições de disparo; os parâmetros
     `semAjuste`/`aliquotaStReduzidaMenorQueNormalComExcecao` deixam a decisão para quem tiver a
     leitura completa dessas exceções antes de fixar a lógica de resolução automática.
+71. **Regra vigente de exclusão do ICMS da base de PIS/COFINS não pode ser determinada por data
+    sem acesso ao banco de produção** (02b, `BaseCalculoPisCofinsService`) — a tabela
+    `VIGENCIA_R_SAI_EXC_ICMS` (Oracle) não foi lida pela Fase 2; `RegraExclusaoIcmsBasePisCofins`
+    é recebida já resolvida pelo chamador. Qualquer reprocessamento de NF histórica precisa
+    primeiro extrair o conteúdo real dessa tabela antes de assumir qual regra vale para cada data.
+72. **IBS/CBS (Reforma Tributária) deliberadamente não portado** — ver justificativa completa na
+    seção "Deliberadamente fora desta primeira versão"; decisão de escopo, não uma lacuna a
+    corrigir na próxima sessão — revisitar somente quando a Fase 2 confirmar que a implementação
+    legada estabilizou (a própria fonte a descreve como em desenvolvimento ativo).
 
 ## Como rodar
 
@@ -1339,13 +1389,13 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 495 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 505 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída) compilam sem erro.
-   - **Os 668 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+   - **Os 692 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
      Financeiro + 160 de Preços/Frete/Parâmetros + 179 de Integrações Externas/RH/Diversos + 55 de
-     Lista de Casamento + 67 de Fiscal Saída) — não só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem
+     Lista de Casamento + 91 de Fiscal Saída) — não só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem
      usada nas sessões anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
      - `Set.of(...).contains(null)` lança `NullPointerException` em Java moderno (diferente de
