@@ -891,16 +891,20 @@ completa):
 
 Décimo e último módulo do pipeline. Baseado em
 [`docs-claude/business-rules/02-fiscal-saida-indice.md`](../docs-claude/business-rules/02-fiscal-saida-indice.md)
-(+ 02a, 02b, 02c) — o próprio índice da Fase 2 descreve este como "o módulo de maior risco de
+(+ 02a, 02b, 02c, 02d) — o próprio índice da Fase 2 descreve este como "o módulo de maior risco de
 compliance fiscal documentado até agora". Esta leva cobre a resolução do bloqueador de compliance
 mais citado do projeto inteiro (`IsContribuinte`), o núcleo de emissão de 02a (numeração/série de
 documento e decisão de canal), praticamente todo o 02b (ICMS da operação própria, ICMS-ST,
 DIFAL/Partilha EC 87/2015, PIS/COFINS — só IBS/CBS fica deliberadamente fora, ver justificativa
-abaixo) e o núcleo de consistência/cancelamento de 02c (as ~20 regras de bloqueio de cancelamento,
+abaixo), o núcleo de consistência/cancelamento de 02c (as ~20 regras de bloqueio de cancelamento,
 o prazo legal de 24h/168h, e a correção estrutural do achado 🔴 confirmado em produção de
-dessincronização `SCANC`↔SEFAZ, `RITM0044085`). NFS-e/RPS (02d) e o restante de 02c (montagem/
-transmissão real do XML, retorno assíncrono da SEFAZ, inutilização por faixa, ferramentas de
-correção de NF rejeitada) ficam para extensões futuras deste módulo — ver README.
+dessincronização `SCANC`↔SEFAZ, `RITM0044085`) e o núcleo de decisão de 02d (NFS-e: cortesia de
+Suporte Digital, alíquota de ISS unificada como fonte única — corrigindo o achado 🟡 de fallback
+silencioso para 5% —, prazo de cancelamento por município, cancelamento automático por tipo de
+serviço, retenção de ISS na fonte). O restante de 02c/02d (montagem/transmissão real do XML,
+retorno assíncrono da SEFAZ, inutilização por faixa, ferramentas de correção de NF rejeitada,
+layouts municipais de NFS-e, `emiss_nfcompl.prg`) fica para extensões futuras deste módulo — ver
+"Deliberadamente fora desta primeira versão" abaixo.
 
 **Achado que reverte um bloqueador documentado em três lugares da Fase 2**: `IsContribuinte`
 (`ganlib4.prg:72015-72044`) foi citado como tendo um "marcador de conflito de merge CVS não
@@ -1062,6 +1066,43 @@ com a área fiscal/jurídica sobre a legalidade do bypass administrativo antes d
 `PrazoCancelamentoService` implementa o mecanismo fielmente mas recebe os três parâmetros já
 resolvidos — nenhuma decisão de negócio foi tomada aqui.
 
+**Implementado (02d — NFS-e, RPS e Retenção de ISS):**
+- `EhServCortesiaService` — equivalente a `EhServCortesia()`: bloqueia emissão de NFS-e para
+  serviços de Suporte Digital de valor simbólico dentro da régua `_SUPORTEDIG`
+- `AliquotaIssService` — a fonte única de alíquota de ISS (ver correção estrutural abaixo)
+- `PrazoCancelamentoNfseService` — equivalente a `fValDiasParaCancNFS()`: prazo de cancelamento de
+  NFS-e por combinação município+serviço (`0`=nunca, `99`=fim do mês de emissão, senão dias
+  corridos), reaproveitando `FeriadoService#retornaDiaUtil` (módulo Parâmetros, 08d) para o ajuste
+  de fim de mês
+- `TipoServicoNfse`/`CancelamentoServicoPorTipoService` — equivalente a `CancServNFServ()`: decide
+  se a NFS-e vinculada a um serviço cancelado é cancelada automaticamente (Suporte Digital/NIO/Fast
+  Prime sempre; Instalação só quando é o único serviço da nota; demais tipos nunca)
+- `ResultadoRetencaoIss`/`RetencaoIssService` — equivalente a `PesqAliqISS()`: retenção de ISS na
+  fonte (nunca para pessoa física; para pessoa jurídica, só quando o tipo de serviço está na régua
+  de retenção e há alíquota cadastrada)
+- API REST ainda não exposta — mesmo motivo de 02b/02c
+
+**Correção estrutural em `AliquotaIssService` (achado 🟡 confirmado, fallback silencioso de ISS)**:
+a Fase 2 documenta 5 caminhos divergentes de resolução de alíquota de ISS no legado, um dos quais
+(`fValCadAliqIss`, o único de fato exercitado no fluxo vigente de emissão) já falha corretamente
+quando não há cadastro — os outros 4 são código morto ou assumem silenciosamente 5%/2% hardcoded.
+Em vez de replicar os 5 caminhos (perpetuando o fallback silencioso onde ele ainda seria
+alcançável), `AliquotaIssService` implementa só o caminho vigente e correto: lança
+`RegraNegocioException` quando não há alíquota cadastrada, nunca assume um percentual-default.
+
+**Deliberadamente fora desta leva de 02d** (ver Javadoc de cada classe para a citação completa):
+- **Achado 🔴 não corrigido, fora do escopo desta reescrita**: `lib_tax.prg:563-564` — o bloco de
+  cálculo do IBS Municipal parece consultar a alíquota efetiva **da UF** em vez da municipal (bug
+  de copiar-e-colar aparente). Como todo o bloco IBS/CBS já está deliberadamente fora desta
+  reescrita (reforma tributária ainda "em desenvolvimento ativo" na própria fonte, ver abaixo),
+  esse achado fica só documentado aqui para quando o bloco for retomado — **não** foi corrigido
+  nem replicado, porque a função em si não foi portada.
+- Layouts de XML específicos por município (Salvador, Osasco, Pinhais, Mogi das Cruzes, Barueri,
+  Rio de Janeiro, Taboão da Serra, Votorantim — cada um com estrutura RPS/NFS-e própria) e a
+  transmissão real do RPS ao webservice municipal
+- `emiss_nfcompl.prg` (ferramenta de back-office para Complemento de ICMS) — já documentado como
+  fora do "caminho quente" de vendas
+
 **Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
 completa):
 - Resto de 02b — **IBS/CBS (Reforma Tributária, EC 132/2023)** deliberadamente não portado: a
@@ -1077,8 +1118,8 @@ completa):
   COFINS: a composição completa de `vOutro` (múltiplas exceções condicionais por tipo de
   documento/filial) e `Aliquota_Diferenciada_Piscofins` (imunidade/alíquota zero/diferenciada por
   NCM+UF, ponto de chamada não localizado pela própria Fase 2)
-- NFS-e/RPS/notas complementares (02d) — inclui o achado 🟡 de fallback silencioso de alíquota de
-  ISS para 5% em pelo menos 4 caminhos divergentes
+- Resto de 02d — layouts municipais de XML/RPS e transmissão real ao webservice de cada
+  município, e `emiss_nfcompl.prg` — ver "Deliberadamente fora desta leva de 02d" acima
 - Resto de 02c — a montagem/transmissão real do XML (`Gera_Nfe`, 4 cópias divergentes já
   sinalizadas pela Fase 2 como precisando de unificação antes de portar), o tratamento do retorno
   assíncrono da SEFAZ (hoje vive fora dos fontes `.prg`, no lado Karaf/integrador — a própria Fase
@@ -1090,8 +1131,7 @@ completa):
   receber, hexadecimais/fichas técnicas, trocas, WMS/SAP, comissões — a própria Fase 2 não cobriu a
   função inteira e recomenda levantamento dedicado antes de uma reimplementação completa)
 - Pendência de captura de IMEI/hexadecimal e "self-healing" automático de rejeição de NFC-e/SAT/MFE
-  (restauração de pedido sob número novo), e `emiss_nfcompl.prg` (ferramenta de back-office para
-  Complemento de ICMS, já documentada como não fazendo parte do "caminho quente" de vendas)
+  (restauração de pedido sob número novo)
 
 ## Decisões de design que precisam de validação do time de negócio antes de produção
 
@@ -1453,13 +1493,13 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 515 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 522 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída) compilam sem erro.
-   - **Os 718 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+   - **Os 735 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
      Financeiro + 160 de Preços/Frete/Parâmetros + 179 de Integrações Externas/RH/Diversos + 55 de
-     Lista de Casamento + 117 de Fiscal Saída) — não só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem
+     Lista de Casamento + 134 de Fiscal Saída) — não só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem
      usada nas sessões anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
      - `Set.of(...).contains(null)` lança `NullPointerException` em Java moderno (diferente de
@@ -1497,19 +1537,21 @@ desenvolvimento/CI.)
 
 ## Próximos passos sugeridos
 
-1. Resolver as 37 decisões de design listadas acima com o time de negócio.
+1. Resolver as 76 decisões de design listadas acima com o time de negócio.
 2. Escrever testes de integração com `ApplicationContext`/`@DataJpaTest` — hoje só há testes
    unitários puros (rápidos, mas não cobrem Flyway/mapeamento JPA real).
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
    (`gan-web`?), já que o projeto cresceu além do módulo Cadastros — adiado para não causar
    churn desnecessário enquanto o projeto ainda está em fase de prova de conceito.
-4. Próximo módulo candidato: ver `docs-claude/business-rules/` (Fiscal Saída — maior risco,
-   recomendado por último — ou os sub-temas restantes: o restante de 10c
-   (FCORREIO/EFABRIC/FOPECEL/CTRLARQM), RH (10d), ou Preços/Frete/Parâmetros 08b/08c — 10b agora
-   está com suas quatro partes cobertas).
+4. Módulo Fiscal Saída (02a-02d) agora cobre o núcleo de emissão, cálculo tributário e
+   cancelamento — o que resta dele (montagem/transmissão real de XML, layouts municipais de
+   NFS-e, retorno assíncrono SEFAZ, IBS/CBS) está deliberadamente fora por exigir leitura
+   dedicada ou depender de código externo (Karaf), não por ser "próximo candidato" — ver
+   "Deliberadamente fora desta primeira versão" na seção do módulo. Sub-temas ainda sem leva
+   própria: o restante de 10c (FCORREIO/EFABRIC/FOPECEL/CTRLARQM), RH (10d).
 5. Específico do módulo Trocas: implementar a emissão fiscal real da NF de devolução/entrada
-   quando o módulo Fiscal Saída existir, e revisitar as exceções por categoria/marca
-   deliberadamente deixadas de fora desta primeira versão.
+   usando os serviços do módulo Fiscal Saída agora disponíveis, e revisitar as exceções por
+   categoria/marca deliberadamente deixadas de fora desta primeira versão.
 6. Específico do módulo Catálogo: decidir a formação de preço de venda (`revetb.prg`) — extrair
    as comissões hardcoded por tabela/linha para configuração explícita, validando cada uma com
    o time comercial antes de portar (a Fase 2 já documenta incerteza histórica em várias delas).
