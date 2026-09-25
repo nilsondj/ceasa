@@ -1570,8 +1570,8 @@ desenvolvimento/CI.)
    `revetb.prg`/Catálogo, `edifat.prg`/Financeiro, `rtabelaE`/Preços). Antes de usar `CfopService`
    com dados reais, popular `SufixoCfop` a partir da tabela `_RNOP`/dados de produção e confirmar
    com o time fiscal a decisão já tomada aqui sobre o bug `[C3]` (ver decisão de design 20).
-10. Específico do módulo Integrações/RH/Diversos: antes de portar devolução ao fornecedor (dentro
-    de 10a) ou o restante de 10b-10d, confirmar o algoritmo real de `valida_char()` (decisão de
+10. Específico do módulo Integrações/RH/Diversos (10a-10d agora todos com leva própria, incluindo
+    devolução ao fornecedor `PDEVCOMP`): confirmar o algoritmo real de `valida_char()` (decisão de
     design 25) e decidir se o evento 16/reabertura automática de ficha (decisão 23) deve ser
     corrigido — ambos os achados foram replicados como no legado, não corrigidos, por serem pontos
     de negócio e não bugs técnicos confirmados. Popular `RegraPiscoent` com os dados reais de
