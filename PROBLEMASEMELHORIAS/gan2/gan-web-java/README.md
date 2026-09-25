@@ -1142,11 +1142,13 @@ Décimo primeiro módulo — uma expansão do escopo original de Fase 3 (que pla
 ver [`docs-claude/00-visao-geral.md`](../docs-claude/00-visao-geral.md)), decidida depois que o
 décimo módulo (Fiscal Saída) fechou todo o backlog então planejado. Baseado em
 [`docs-claude/business-rules/09-fiscal-entrada-edi-indice.md`](../docs-claude/business-rules/09-fiscal-entrada-edi-indice.md)
-(+ 09a, 09b, 09c) — cobre notas fiscais de entrada (`ERENT`/`ERECOMP`/`EREMAT_CP`): compra,
+(+ 09a-09d, o módulo completo) — cobre notas fiscais de entrada (`ERENT`/`ERECOMP`/`EREMAT_CP`): compra,
 devolução de venda, e a decisão "só livro fiscal"; o núcleo de custo por filial/rebate de
-fornecedor (`ECREPOSUF`/`ECREBATE`/`ECREBPOS`); e o algoritmo de "quanto repor" do motor EDIFAT
-(`EDICPG`/`EDISVEN`) e o gate de venda contra saldo `EDIDISP`. Agendamento de carga em doca e
-contabilização SAP (09d) fica para uma extensão futura.
+fornecedor (`ECREPOSUF`/`ECREBATE`/`ECREBPOS`); o algoritmo de "quanto repor" do motor EDIFAT
+(`EDICPG`/`EDISVEN`) e o gate de venda contra saldo `EDIDISP`; e as regras de decisão do
+agendamento de carga em doca (`CARGAENT`/`CARGAENTCP`) e da contabilização automática para SAP
+(`FSAPCTB`). Com isso, todos os quatro sub-temas do índice de Fase 2 deste módulo (09a-09d) têm
+pelo menos uma leva de regras de decisão portada.
 
 **Implementado (09a, parte 1 — Fluxo de Nota de Entrada):**
 - `NotaFiscalEntrada` — cabeçalho de `ERENT` (subconjunto desta primeira leva, mesmo princípio de
@@ -1225,6 +1227,36 @@ contabilização SAP (09d) fica para uma extensão futura.
   simultaneamente (E, não OU) — replicado literalmente, achado de validação humana não resolvido
 - API REST ainda não exposta — mesmo motivo das levas anteriores
 
+**Implementado (09d — Agendamento de Carga em Doca e Contabilização SAP, último sub-tema do módulo):**
+- `HomogeneidadeAtributoCargaService` — a regra genérica de homogeneidade de carga (a primeira NF
+  agendada define o valor do atributo — Crossdocking ou "possui número de série" —, NFs seguintes
+  divergentes são rejeitadas), equivalente a `gan_1.prg:665-699`
+- `DivergenciaRecebimentoCargaService` — o mecanismo de tolerância/divergência de recebimento (não
+  há percentual configurável): quantidade recebida nunca excede a faturada, e detecção de
+  "devolução total" quando nenhum item foi efetivamente recebido (atalho que só se aplica fora de
+  filiais WMS)
+- `ReferenciaSapDecodificada`/`DecodificacaoReferenciaSapService` — o parser de posição fixa de
+  `FSAPCTB->REFERENCIA`, incluindo a sutileza replicada literalmente do preenchimento de 3 espaços
+  na chave de busca em `ERENT` (ausente na chave de `FRSAID`)
+- `ContaContabilReferenciaService` — a resolução de conta contábil por prefixo de `REFERENCIA` na
+  fila `FSAPCTB → FMOVCTB` (**replica literalmente o achado 🔴** de que a mesma conta é usada para
+  NF de Saída e de Entrada, com o comentário do código-fonte da entrada copiado do de saída — não
+  corrigido, ver Javadoc) — e sem fallback: prefixo não reconhecido é silenciosamente ignorado,
+  igual ao legado
+- `JanelaExpurgoFsapctbService` — a janela de retenção mínima de 60 dias do modo incremental de
+  `AtuBaseSAP()`
+- `FiltroTipoFsapctbService` — o filtro `TIPO IN ("DR","KR")` que decide quais registros de
+  `FSAPCTB` a fila de contabilização processa
+- API REST ainda não exposta — mesmo motivo das levas anteriores
+
+**Correção importante herdada da Fase 2 (não desta reescrita)**: a hipótese original de que
+`sap_cont_auto.prg` seria "o motor de contabilização automática" não se confirma — é uma **tela de
+reconciliação manual de CSV** (CAT42/BITSYS), operada por clique do usuário; `FSAPCTB` é alimentada
+**exclusivamente por importação de arquivo texto externo** (`AtuBaseSAP()`), não por nenhum motor
+de geração de lançamentos encontrado no código-fonte GAN. Esta reescrita trata `ContaContabilReferenciaService`
+como parte de um **importador de arquivo com parser de posição fixa**, não como um motor de
+cálculo — mesma reclassificação já refletida no índice do módulo.
+
 **Deliberadamente fora desta leva** (ver Javadoc/seção "Pontos que exigem validação humana" do
 documento de origem para a citação completa):
 - Os efeitos colaterais de efetivação do cancelamento (`canc_dev.prg:293-330`): recálculo de
@@ -1276,8 +1308,17 @@ documento de origem para a citação completa):
   (`edi_svendas.prg`, Passo 1 do algoritmo — recebida aqui já resolvida pelo chamador), a baixa de
   saldo `AtuSaldoEDI` (ordem de escolha de fornecedor, efeitos colaterais de e-mail) e o
   tratamento especial do CD "6V"/Just in Time
-- 09d (carga/doca e contabilização SAP — `FSAPCTB` é alimentada só por importação de arquivo
-  externo, não por um motor de geração de lançamentos)
+- Resto de 09d: a tela de agendamento de carga (`cargaent()`) e o submenu de conferência/
+  fechamento/efetivação (`entradanf()`) em si — numeração diária de carga, integração com
+  WMS/coletor de dados, impressão de etiquetas, e a geração do remito `ERENT` durante
+  `EFETIVA_ENTRADA` (a própria Fase 2 não localizou o `DbAppend` direto — presume-se delegada a
+  `Reg_NF_Ent_LF()`/`Reg_NF_Estoq()` por tipo de operação, não mapeadas nesta rodada); o
+  importador `AtuBaseSAP()` em si (leitura de arquivo texto de largura fixa `sap*.txt`, cuja
+  origem externa ao GAN não foi localizada pela própria Fase 2), a fila `atualizabasectb.prg`
+  completa (orquestração, idempotência via `FMOVCTB`), `sap_cont_auto.prg` (reconciliação manual
+  de CSV CAT42/BITSYS) e a tabela de indireção `ECADMOVSAPC`/convenção implícita de `ICAMPO`
+  (texto interpretado via macro `&`, sem uma linguagem de fórmula única — a própria Fase 2
+  recomenda um levantamento dedicado de todos os consumidores antes de modelar como engine)
 
 ## Decisões de design que precisam de validação do time de negócio antes de produção
 
@@ -1639,14 +1680,14 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 553 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 561 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 809 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+   - **Os 827 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
      Financeiro + 160 de Preços/Frete/Parâmetros + 179 de Integrações Externas/RH/Diversos + 55 de
-     Lista de Casamento + 134 de Fiscal Saída + 74 de Fiscal Entrada/EDI) — não só compilam.
+     Lista de Casamento + 134 de Fiscal Saída + 92 de Fiscal Entrada/EDI) — não só compilam.
      Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões anteriores deste
      projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
@@ -1696,11 +1737,11 @@ desenvolvimento/CI.)
    NFS-e, retorno assíncrono SEFAZ, IBS/CBS) está deliberadamente fora por exigir leitura
    dedicada ou depender de código externo (Karaf), não por ser "próximo candidato" — ver
    "Deliberadamente fora desta primeira versão" na seção do módulo. Módulo Fiscal Entrada/EDI
-   (09a, 09b, 09c) cobre o fluxo/cancelamento de nota de entrada, as regras de decisão de custo
-   por filial/rebate de fornecedor e o algoritmo de "quanto repor"/gate de venda EDI — carga/doca/
-   contabilização SAP (09d) ainda sem leva própria. Todos os sub-temas de Integrações/RH/Diversos
-   (10a-10d) já têm
-   leva própria e estão fechados.
+   (09a-09d) agora cobre os quatro sub-temas do índice de Fase 2 — o que resta de cada um (workflow
+   de aprovação/notificação, motores de importação/exportação de arquivo, telas de
+   agendamento/efetivação de carga, `ECADMOVSAPC`/convenção `ICAMPO`) está deliberadamente fora
+   pelo mesmo motivo de Fiscal Saída, ver "Deliberadamente fora desta leva" na seção do módulo.
+   Todos os sub-temas de Integrações/RH/Diversos (10a-10d) já têm leva própria e estão fechados.
 5. Específico do módulo Trocas: implementar a emissão fiscal real da NF de devolução/entrada
    usando os serviços do módulo Fiscal Saída agora disponíveis, e revisitar as exceções por
    categoria/marca deliberadamente deixadas de fora desta primeira versão.
