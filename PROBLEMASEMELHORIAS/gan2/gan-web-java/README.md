@@ -891,13 +891,16 @@ completa):
 
 Décimo e último módulo do pipeline. Baseado em
 [`docs-claude/business-rules/02-fiscal-saida-indice.md`](../docs-claude/business-rules/02-fiscal-saida-indice.md)
-(+ 02a, 02b) — o próprio índice da Fase 2 descreve este como "o módulo de maior risco de
+(+ 02a, 02b, 02c) — o próprio índice da Fase 2 descreve este como "o módulo de maior risco de
 compliance fiscal documentado até agora". Esta leva cobre a resolução do bloqueador de compliance
 mais citado do projeto inteiro (`IsContribuinte`), o núcleo de emissão de 02a (numeração/série de
-documento e decisão de canal) e praticamente todo o 02b: ICMS da operação própria, ICMS-ST,
-DIFAL/Partilha (EC 87/2015) e PIS/COFINS (com as 3 regras de exclusão do ICMS da base por
-vigência). Só IBS/CBS (Reforma Tributária) fica deliberadamente fora — ver justificativa abaixo.
-SEFAZ/cancelamento (02c) e NFS-e/RPS (02d) ficam para extensões futuras deste módulo — ver README.
+documento e decisão de canal), praticamente todo o 02b (ICMS da operação própria, ICMS-ST,
+DIFAL/Partilha EC 87/2015, PIS/COFINS — só IBS/CBS fica deliberadamente fora, ver justificativa
+abaixo) e o núcleo de consistência/cancelamento de 02c (as ~20 regras de bloqueio de cancelamento,
+o prazo legal de 24h/168h, e a correção estrutural do achado 🔴 confirmado em produção de
+dessincronização `SCANC`↔SEFAZ, `RITM0044085`). NFS-e/RPS (02d) e o restante de 02c (montagem/
+transmissão real do XML, retorno assíncrono da SEFAZ, inutilização por faixa, ferramentas de
+correção de NF rejeitada) ficam para extensões futuras deste módulo — ver README.
 
 **Achado que reverte um bloqueador documentado em três lugares da Fase 2**: `IsContribuinte`
 (`ganlib4.prg:72015-72044`) foi citado como tendo um "marcador de conflito de merge CVS não
@@ -1020,6 +1023,45 @@ um exatamente onde o legado o fazia. `CalculoIcmsOperacaoPropriaService` usa `tr
 para toda a cadeia de ICMS, conforme a seção 11 da Fase 2 ("praticamente todo o bloco" de ICMS usa
 truncamento).
 
+**Implementado (02c — SEFAZ, Cancelamento e Monitoramento):**
+- `StatusFrNfe`/`FrNfe` — o vocabulário de status confirmado (`0`-`8`) e o subconjunto de campos
+  de controle de `FR_NFE` que sustentam a consistência de cancelamento
+- `GravaFrNfeService` — equivalente a `GravaFR_Nfe()`, replicando a correção de bug de corrida
+  **mais recente do legado** (comentário datado de 01/09/2026, não um achado antigo): reenvio
+  tardio nunca sobrescreve um status já `AUTORIZADA`
+- `PrazoCancelamentoService` — o prazo legal de cancelamento (168h histórico pré-28/12/2011, 24h
+  padrão desde então, exceções por UF, bypass administrativo) — ver achado de compliance 🔴 não
+  resolvido abaixo
+- `ConsistenciaCancelamentoSaidaService` — equivalente a `Consiste_Canc_Saida()`: as ~20 condições
+  bloqueantes de cancelamento de venda, na mesma ordem/curto-circuito do legado, com as mensagens
+  literais originais
+- `CancelamentoNotaFiscalSaidaService` — o núcleo confirmado de `Cancela_NF()` sobre o cabeçalho da
+  venda (marca `SCANC`, limpa a data de saída, prepara o evento de cancelamento) — ver correção
+  estrutural abaixo
+- `ReconciliacaoCancelamentoOrfaoService` — detecção equivalente à de `revisor_nfe.prg`
+  (`RITM0044085`) para os cenários que continuam legítimos mesmo com a correção estrutural (dados
+  históricos migrados, falha externa do integrador SEFAZ após o commit local)
+- API REST ainda não exposta — mesmo motivo de 02b
+
+**Correção estrutural em `CancelamentoNotaFiscalSaidaService` (achado 🔴 confirmado em produção,
+`RITM0044085`)**: o legado marca `FRSAID->SCANC` e dispara o envio do evento de cancelamento à
+SEFAZ como duas operações desacopladas — a ponto de gerar, em produção, notas canceladas
+localmente sem o evento correspondente em `FR_NFE`, exigindo o job `revisor_nfe.prg` para
+reconciliar. A própria Fase 2 recomenda que a reescrita torne essa janela impossível em vez de
+replicar "cancelar local + job de correção". `CancelamentoNotaFiscalSaidaService` atualiza a nota
+e o `FrNfe` correspondente na mesma transação — a fonte da dessincronização deixa de existir por
+construção. `ReconciliacaoCancelamentoOrfaoService` continua existindo como rede de segurança para
+os dois cenários que a atomicidade não cobre (dados históricos já dessincronizados antes da
+migração, e falha genuinamente externa do integrador depois do commit local).
+
+**🔴 Achado de compliance não resolvido (prazo legal de cancelamento)**: `_PRAZONFECANCELA`
+(prazo padrão), `_PRAZONFECANCELAEXCE` (exceções por UF) e `_PODECANLNFEHRS` (usuários que podem
+cancelar fora do prazo legal) são parâmetros de sistema, não constantes — a Fase 2 exige que sejam
+lidos do banco de produção antes de assumir "24h" como regra fixa, e recomenda validação explícita
+com a área fiscal/jurídica sobre a legalidade do bypass administrativo antes de replicá-lo.
+`PrazoCancelamentoService` implementa o mecanismo fielmente mas recebe os três parâmetros já
+resolvidos — nenhuma decisão de negócio foi tomada aqui.
+
 **Deliberadamente fora desta primeira versão** (ver Javadoc de cada classe para a citação
 completa):
 - Resto de 02b — **IBS/CBS (Reforma Tributária, EC 132/2023)** deliberadamente não portado: a
@@ -1035,18 +1077,19 @@ completa):
   COFINS: a composição completa de `vOutro` (múltiplas exceções condicionais por tipo de
   documento/filial) e `Aliquota_Diferenciada_Piscofins` (imunidade/alíquota zero/diferenciada por
   NCM+UF, ponto de chamada não localizado pela própria Fase 2)
-- SEFAZ/cancelamento/monitoramento (02c) — inclui o achado 🔴 confirmado de dessincronização real
-  entre `FRSAID.SCANC` e o cancelamento efetivo na SEFAZ (ticket de produção `RITM0044085`) e as 4
-  cópias divergentes de `Gera_Nfe` espalhadas pelo código-fonte
 - NFS-e/RPS/notas complementares (02d) — inclui o achado 🟡 de fallback silencioso de alíquota de
   ISS para 5% em pelo menos 4 caminhos divergentes
-- `Cancela_NF()` (`ganlib3.prg:10464+`) — função de milhares de linhas com mais de 50 tabelas
-  satélites afetadas (estoque, hexadecimais, comissões, contas a receber/pagar, trocas); a própria
-  Fase 2 recomenda um levantamento dedicado antes de portar, não um cancelamento superficial
-- `EmiteCupomFiscal`/`EnviaXMLCupom`/`Gera_Nfe` (montagem e transmissão real do XML fiscal,
-  polling de status SEFAZ, impressão de DANFE/cupom) — a orquestração completa de emissão
-  eletrônica depende do cálculo de impostos (02b) e da integração SEFAZ (02c), ainda não portados
-- Pendência de captura de IMEI/hexadecimal, "self-healing" automático de rejeição de NFC-e/SAT/MFE
+- Resto de 02c — a montagem/transmissão real do XML (`Gera_Nfe`, 4 cópias divergentes já
+  sinalizadas pela Fase 2 como precisando de unificação antes de portar), o tratamento do retorno
+  assíncrono da SEFAZ (hoje vive fora dos fontes `.prg`, no lado Karaf/integrador — a própria Fase
+  2 recomenda localizar esse código Java antes de reimplementar), inutilização de numeração por
+  faixa (`FINUTNFE`), as ferramentas de correção de NF rejeitada (`ajusta_nfe_tz.prg`,
+  `corretor_nfe.prg`, `nfe_corretor.prg` — esta última com a única regra de auto-correção 100%
+  automática do domínio, restrita a duas mensagens de rejeição específicas), e o restante de
+  `Cancela_NF()` (~5.800 linhas, mais de 50 tabelas satélites: reversão de estoque, contas a
+  receber, hexadecimais/fichas técnicas, trocas, WMS/SAP, comissões — a própria Fase 2 não cobriu a
+  função inteira e recomenda levantamento dedicado antes de uma reimplementação completa)
+- Pendência de captura de IMEI/hexadecimal e "self-healing" automático de rejeição de NFC-e/SAT/MFE
   (restauração de pedido sob número novo), e `emiss_nfcompl.prg` (ferramenta de back-office para
   Complemento de ICMS, já documentada como não fazendo parte do "caminho quente" de vendas)
 
@@ -1380,6 +1423,27 @@ completa):
     seção "Deliberadamente fora desta primeira versão"; decisão de escopo, não uma lacuna a
     corrigir na próxima sessão — revisitar somente quando a Fase 2 confirmar que a implementação
     legada estabilizou (a própria fonte a descreve como em desenvolvimento ativo).
+73. **🔴 Prazo legal de cancelamento — parâmetros não confirmados em produção** (02c,
+    `PrazoCancelamentoService`) — `_PRAZONFECANCELA`, `_PRAZONFECANCELAEXCE` e `_PODECANLNFEHRS`
+    são réguas, não constantes; a Fase 2 exige leitura do banco de produção antes de assumir 24h
+    como prazo universal, e validação jurídica/fiscal explícita sobre a legalidade e a auditoria
+    do bypass administrativo (`_PODECANLNFEHRS`) antes de portar esse mecanismo para produção.
+74. **Formato de `_PRAZONFECANCELAEXCE` não documentado** (02c, `PrazoCancelamentoService`) — a
+    Fase 2 não confirma o formato exato da string de exceções por UF ("ponto de risco de parsing
+    incorreto"); por isso este serviço recebe o mapa já parseado pelo chamador, em vez de tentar
+    interpretar a string bruta sem confirmação.
+75. **Múltiplas cópias divergentes de `Gera_Nfe` não consolidadas** (02c) — a Fase 2 identifica
+    pelo menos 4 implementações equivalentes (`ganlib3.prg`, `jrg_monitornfe.prg`,
+    `Gera_Nfe_corretor` em `corretor_nfe.prg`, cópia local em `nfe_corretor.prg`) e recomenda
+    unificar antes de portar; como a geração/transmissão real do XML fica fora desta leva (ver
+    "fora desta versão"), a consolidação já nasce resolvida — quando o XML for portado, deve haver
+    uma única implementação desde o início, nunca 4 cópias.
+76. **Mapeamento de códigos de retorno da SEFAZ só existe em código desativado** (02c) — os códigos
+    100/101/103 (sucesso) e as faixas de erro de cancelamento/inutilização só foram confirmados em
+    `ler_retornonfe.prg`, hoje desativado (substituído pelo processo Karaf externo aos fontes
+    `.prg`). A Fase 2 recomenda localizar e revisar o código Java/Karaf real antes de portar o
+    tratamento de retorno assíncrono — não assumir que o mapeamento legado documentado ainda
+    reflete o comportamento vigente.
 
 ## Como rodar
 
@@ -1389,13 +1453,13 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 505 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 515 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída) compilam sem erro.
-   - **Os 692 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
+   - **Os 718 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 45 de
      Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
      Financeiro + 160 de Preços/Frete/Parâmetros + 179 de Integrações Externas/RH/Diversos + 55 de
-     Lista de Casamento + 91 de Fiscal Saída) — não só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem
+     Lista de Casamento + 117 de Fiscal Saída) — não só compilam. Rodados via JUnit Platform Launcher (a mesma abordagem
      usada nas sessões anteriores deste projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
      - `Set.of(...).contains(null)` lança `NullPointerException` em Java moderno (diferente de

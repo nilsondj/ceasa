@@ -106,4 +106,12 @@ public class NotaFiscalSaida {
     /** {@code SCANC}. */
     @Column(nullable = false)
     private boolean cancelada;
+
+    /** {@code SUSER}, gravado pelo cancelamento — não confundir com o usuário de emissão. */
+    @Column(name = "usuario_cancelamento", length = 20)
+    private String usuarioCancelamento;
+
+    /** {@code SDTSAI} — data de saída/expedição física; limpa (`null`) quando a nota é cancelada. */
+    @Column(name = "data_saida")
+    private LocalDate dataSaida;
 }
