@@ -182,6 +182,21 @@ vida comercial e custo de reposição.
 - `CustoReposicaoService` — variantes de custo "presente"/"AVP"/"com juros" e a rede de
   segurança de custo retido quando o consolidado vem zerado/inválido
 - `CustoConjuntoService` — custo de kit/conjunto como soma ponderada dos componentes
+- `RegraComissaoRevetbService` — a cascata de comissão hardcoded de `revetb.prg` (formação de
+  preço de venda em `FTABPR`), extraída para configuração explícita e testável — distinta,
+  deliberadamente **não harmonizada**, de `RegraComissaoTabelaPrecoService` (módulo Preços/Frete/
+  Parâmetros, `rtabelaE`): as duas cascatas divergem em pontos específicos (exceção "linha AR
+  exceto tabela LC" só em `revetb`; bucket "linha M1" só em `rtabelaE`) e cada serviço replica
+  exatamente o que sua própria fonte documenta
+- `CalculoPrecoVendaRevetbService` — a fórmula de markup de `rtabela_rev()` (`BPRECO1`/`BPRECO2`/
+  `BPRECO3`/`BJUR`/`BMARG`)
+- `PisoAbsolutoPrecoService` — o piso do preço "gerência" pelo custo, **replicando literalmente**
+  uma imprecisão do legado (`int(custo+0,9)` não é um `CEILING` comum — uma fração de custo menor
+  que 0,1 é descartada em vez de arredondada para cima)
+- `ValidacaoLimitesPrecoRevetbService` — exclusão de linha de `FTABPR` por limites inválidos
+  (`bgerlim`/`bvenlim` ≤ 0)
+- `TagAprovacaoPrecoRevetbService` — a tag de auditoria automática `BAPROV` (**não** é gate de
+  aprovação humana — achado 🔴 herdado, ver abaixo)
 - API REST: ciclo de vida de produto, cadastro de código de barras, validação de payload de
   cadastro
 
@@ -202,11 +217,17 @@ completa):
   precificação
 - Múltiplos códigos de barras por produto (caixa master, até 8 por produto) — só o EAN principal
   de consumo é modelado (relação 1:1)
-- A cascata completa de formação de preço de venda (`revetb.prg`) — comissões hardcoded por
-  tabela/linha com múltiplos comentários de dúvida dos próprios desenvolvedores originais
-  (`// culik nok cade o AE?`), campos com semântica não documentada (`bpreco2`/`bpreco3`); a
-  Fase 2 recomenda extrair essas regras para configuração explícita antes de portar, não portar
-  como está
+- **De `revetb.prg`, o que sobra depois desta leva**: a orquestração completa da rotina batch em
+  si (guarda de execução única, filtro de tabelas elegíveis por régua `_encarg`/`_tabcorp`,
+  remoção de itens de mostruário legado, o agendamento semanal via `GravaJob`/`dow(date())=5`) —
+  as 5 regras de decisão que a compõem (comissão, fórmula de preço, piso, exclusão por limite,
+  tag de aprovação) já estão implementadas e testadas, ver "Implementado" acima. Duas questões de
+  negócio permanecem sem resposta na própria Fase 2, não resolvidas aqui: a semântica exata de
+  `BPRECO2`/`BPRECO3` (fatores fixos `0,82/0,88` e `0,82/0,93`, sem comentário que confirme a que
+  modalidade/canal correspondem) e a confirmação de que a formação de preço é 100% automática sem
+  nenhuma alçada humana (achado 🔴 já listado nos "Próximos passos" do README, um dos 3 casos
+  confirmados de aprovação automática sem gate, junto de `edifat.prg`/Financeiro e
+  `rtabelaE`/Preços)
 - ~15 das ~30 regras de `MDM_valida_CadProd()` (dimensões físicas, categorias de seguro/
   garantia) — dependem de tabelas/limites não documentados com precisão suficiente na Fase 2
 
@@ -1703,12 +1724,12 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
 1. **Classpath manual**: montado a partir de um repositório Maven local já presente na máquina
    (`~/.m2`), compilado com `javac`/`java` diretamente contra Spring Boot 3.3.4 / Spring Security
    6.3.3 / Hibernate 6 / Jakarta EE reais.
-   - **Todos os 566 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
+   - **Todos os 572 arquivos-fonte principais** (Cadastros + Estoque + Trocas e Devoluções +
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 840 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 58 de
-     Trocas e Devoluções + 38 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
+   - **Os 874 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 58 de
+     Trocas e Devoluções + 61 de Catálogo de Produtos + 35 de Vendas/PDV/Comissões + 41 de
      Financeiro + 160 de Preços/Frete/Parâmetros + 179 de Integrações Externas/RH/Diversos + 55 de
      Lista de Casamento + 134 de Fiscal Saída + 92 de Fiscal Entrada/EDI) — não só compilam.
      Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões anteriores deste
@@ -1814,9 +1835,11 @@ desenvolvimento/CI.)
    `entradaPJ`/`prepara_nf` (`trocas.prg:2384-2703,6048-9911`) antes de portar a rota PJ
    contribuinte, hoje bloqueada com exceção explícita; e (b) revisitar as exceções por
    categoria/marca deliberadamente deixadas de fora desta primeira versão.
-6. Específico do módulo Catálogo: decidir a formação de preço de venda (`revetb.prg`) — extrair
-   as comissões hardcoded por tabela/linha para configuração explícita, validando cada uma com
-   o time comercial antes de portar (a Fase 2 já documenta incerteza histórica em várias delas).
+6. Específico do módulo Catálogo: a formação de preço de venda (`revetb.prg`) já foi extraída
+   para as 5 regras de decisão de `RegraComissaoRevetbService`/`CalculoPrecoVendaRevetbService`/
+   `PisoAbsolutoPrecoService`/`ValidacaoLimitesPrecoRevetbService`/`TagAprovacaoPrecoRevetbService`
+   — falta validar com o time comercial a semântica de `BPRECO2`/`BPRECO3` e confirmar com o time
+   de negócio o achado 🔴 de ausência de alçada humana na aprovação de preço (ver módulo).
 7. Específico do módulo Vendas/PDV/Comissões: antes de expandir para PDV/Caixa/TEF (`05a`),
    validar com o time de negócio o achado 🔴 de `LancaFinanceira` (Oracle x DBF invertidos) — é
    um bug de migração em potencial, não só uma decisão de design. Também mapear a rotina externa
