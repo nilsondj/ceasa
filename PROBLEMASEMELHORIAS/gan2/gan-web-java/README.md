@@ -1790,10 +1790,10 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 1040 testes unitários passam de verdade** (105 de Cadastros + 30 de Estoque + 73 de
+   - **Os 1047 testes unitários passam de verdade** (105 de Cadastros + 30 de Estoque + 73 de
      Trocas e Devoluções + 61 de Catálogo de Produtos + 41 de Vendas/PDV/Comissões + 54 de
      Financeiro + 166 de Preços/Frete/Parâmetros + 189 de Integrações Externas/RH/Diversos + 71 de
-     Lista de Casamento + 135 de Fiscal Saída + 104 de Fiscal Entrada/EDI) — não só compilam.
+     Lista de Casamento + 135 de Fiscal Saída + 111 de Fiscal Entrada/EDI) — não só compilam.
      Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões anteriores deste
      projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
@@ -2001,6 +2001,15 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      método do Spring Framework 6.1+ (`HandlerMethodValidationException`, HTTP 400) — mecanismo
      diferente do `MethodArgumentNotValidException`/`RegraNegocioException` (HTTP 400/422) usado no
      resto do projeto, mas funciona sem precisar de `@Validated` na classe do controller.
+   - **Ampliação do mesmo arquivo para `PisCofinsEntradaController`** (7 casos) — cobre a cascata
+     de fallback de 8 combinações de curinga (`RetCST_PIS_COFINS_Entradas()`): bloqueio antecipado
+     por matéria-prima/bem com redução de base negativa ou nota de bonificação (não consulta a
+     tabela), ausência total de regra cai no padrão (CST 70), regra exata na tabela, cascata até o
+     curinga totalmente genérico (`TT/TT/TT`) quando nada mais específico casa, reclassificação de
+     CST para devolução em filial Bloco K (`01→50`, `04`/`06→70`) sobreposta ao resultado da
+     tabela, e cadastro de regra nova com persistência real. `RegraPiscoent` também não tem
+     nenhuma associação — mesma justificativa de ausência de risco do padrão de entidade
+     desanexada.
 3. **Confirmação independente**: um `target/surefire-reports/` de uma execução real de `mvn test`
    (feita fora desta sessão, provavelmente pelo usuário num ambiente com Maven) foi encontrado no
    projeto, cobrindo os 24 testes originais de Cadastros — **0 falhas**, batendo exatamente com a
@@ -2038,7 +2047,7 @@ desenvolvimento/CI.)
    casos) e os testes de comportamento de controller (`CadastrosControllerIT`,
    `EstoqueControllerIT`, `NormaInternaControllerIT`, `TrocaControllerIT`,
    `TrocaControllerBehaviorIT`, `FinanceiroControllerIT`, `ListaCasamentoControllerIT`,
-   `FiscalEntradaControllerIT` — 65 casos, 16 de 47 controllers cobertos; ver "Como rodar", item
+   `FiscalEntradaControllerIT` — 72 casos, 17 de 47 controllers cobertos; ver "Como rodar", item
    2) — juntas, pegaram os dois
    bugs estruturais, o bug de 401/403, e **7 bugs reais** (6 de mutação/leitura sem transação —
    bloqueio de cliente não persistido, liberação de reserva de estoque, aprovação de normativo
@@ -2050,7 +2059,7 @@ desenvolvimento/CI.)
    ID-only-proxy-access), 21 limpos, 20 sem risco — não há mais nenhum caso conhecido desse
    padrão específico pendente. Ainda falta: round-trip para o restante das dezenas de entidades do
    projeto (29 de ~64 cobertas hoje) e testes de **comportamento de negócio** (corpo/resposta,
-   regras de validação, casos de sucesso e erro específicos de cada domínio) para os outros 31
+   regras de validação, casos de sucesso e erro específicos de cada domínio) para os outros 30
    controllers ainda sem nenhum teste de `MockMvc`; as queries customizadas dos repositórios, a
    matriz de papéis, e a
    varredura de bugs de transação/entidade-desanexada em controllers já estão cobertas.

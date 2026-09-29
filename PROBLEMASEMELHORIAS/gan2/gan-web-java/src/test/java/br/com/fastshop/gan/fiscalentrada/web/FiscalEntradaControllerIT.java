@@ -11,7 +11,9 @@ import br.com.fastshop.gan.cadastros.domain.Usuario;
 import br.com.fastshop.gan.cadastros.repository.UsuarioRepository;
 import br.com.fastshop.gan.cadastros.security.JwtService;
 import br.com.fastshop.gan.fiscalentrada.domain.ControleIcmsSt;
+import br.com.fastshop.gan.fiscalentrada.domain.RegraPiscoent;
 import br.com.fastshop.gan.fiscalentrada.repository.ControleIcmsStRepository;
+import br.com.fastshop.gan.fiscalentrada.repository.RegraPiscoentRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,11 +25,12 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Testes de comportamento de negócio para {@code SaldoTerceiroController} e
- * {@code ControleIcmsStController} — nenhuma das duas entidades envolvidas
- * ({@code SaldoTerceiro} é um record calculado em memória; {@code ControleIcmsSt} não tem nenhuma
- * associação, só colunas escalares) pode disparar o padrão de bug de entidade desanexada, então
- * este teste foca em regra de negócio, sem {@code TestTransaction}.
+ * Testes de comportamento de negócio para {@code SaldoTerceiroController},
+ * {@code ControleIcmsStController} e {@code PisCofinsEntradaController} — nenhuma das entidades
+ * envolvidas ({@code SaldoTerceiro}/{@code ResultadoPisCofins} são records calculados em memória;
+ * {@code ControleIcmsSt}/{@code RegraPiscoent} não têm nenhuma associação, só colunas escalares)
+ * pode disparar o padrão de bug de entidade desanexada, então este teste foca em regra de negócio,
+ * sem {@code TestTransaction}.
  */
 @SpringBootTest(classes = GanCadastrosApplication.class)
 @AutoConfigureMockMvc
@@ -45,6 +48,9 @@ class FiscalEntradaControllerIT {
 
     @Autowired
     private ControleIcmsStRepository controleIcmsStRepository;
+
+    @Autowired
+    private RegraPiscoentRepository regraPiscoentRepository;
 
     @Autowired
     private JwtService jwtService;
@@ -243,5 +249,162 @@ class FiscalEntradaControllerIT {
                                  "dataEmissaoNota":"2026-06-01","codigoProduto":"INEXISTENTE"}
                                 """))
                 .andExpect(status().isUnprocessableEntity());
+    }
+
+    // ---- PisCofinsEntradaController ----
+
+    @Test
+    void determinarComMateriaPrimaOuBemComReducaoBaseNegativaIgnoraTabelaERetornaSemCredito()
+            throws Exception {
+        String token = token("FE12");
+
+        mockMvc.perform(post("/api/fiscal-entrada/pis-cofins/determinar")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"cfop":"5101","linhaProduto":"L1","codigoProduto":"P1",
+                                 "tipoMovimento":"M1","suframa":false,
+                                 "materiaPrimaOuBemComReducaoBaseNegativa":true,
+                                 "notaOrigemBonificacao":false,"devolucaoEmFilialBlocoK":false}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cstPis").value("98"))
+                .andExpect(jsonPath("$.cstCofins").value("98"))
+                .andExpect(jsonPath("$.regra").value("SEM_CREDITO_MP_BEM_OU_BONIFICACAO"));
+    }
+
+    @Test
+    void determinarComNotaOrigemBonificacaoRetornaSemCredito() throws Exception {
+        String token = token("FE13");
+
+        mockMvc.perform(post("/api/fiscal-entrada/pis-cofins/determinar")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"cfop":"5101","linhaProduto":"L1","codigoProduto":"P1",
+                                 "tipoMovimento":"M1","suframa":false,
+                                 "materiaPrimaOuBemComReducaoBaseNegativa":false,
+                                 "notaOrigemBonificacao":true,"devolucaoEmFilialBlocoK":false}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.regra").value("SEM_CREDITO_MP_BEM_OU_BONIFICACAO"));
+    }
+
+    @Test
+    void determinarSemNenhumaRegraCadastradaRetornaPadrao() throws Exception {
+        String token = token("FE14");
+
+        mockMvc.perform(post("/api/fiscal-entrada/pis-cofins/determinar")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"cfop":"5199","linhaProduto":"LX","codigoProduto":"PX",
+                                 "tipoMovimento":"MX","suframa":false,
+                                 "materiaPrimaOuBemComReducaoBaseNegativa":false,
+                                 "notaOrigemBonificacao":false,"devolucaoEmFilialBlocoK":false}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cstPis").value("70"))
+                .andExpect(jsonPath("$.cstCofins").value("70"))
+                .andExpect(jsonPath("$.regra").value("PADRAO"));
+    }
+
+    private void criarRegraPiscoent(String cfop, String linha, String produto, String tipoMovimento,
+                                     boolean suframa, String cstPis, String aliquotaPis, String cstCofins,
+                                     String aliquotaCofins) {
+        RegraPiscoent regra = new RegraPiscoent();
+        regra.setCfop(cfop);
+        regra.setLinha(linha);
+        regra.setProduto(produto);
+        regra.setTipoMovimento(tipoMovimento);
+        regra.setSuframa(suframa);
+        regra.setCstPis(cstPis);
+        regra.setAliquotaPis(new java.math.BigDecimal(aliquotaPis));
+        regra.setCstCofins(cstCofins);
+        regra.setAliquotaCofins(new java.math.BigDecimal(aliquotaCofins));
+        regraPiscoentRepository.saveAndFlush(regra);
+    }
+
+    @Test
+    void determinarComRegraExataNaTabelaRetornaValoresDaRegra() throws Exception {
+        String token = token("FE15");
+        criarRegraPiscoent("5102", "L1", "P1", "M1", false, "01", "1.6500", "02", "7.6000");
+
+        mockMvc.perform(post("/api/fiscal-entrada/pis-cofins/determinar")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"cfop":"5102","linhaProduto":"L1","codigoProduto":"P1",
+                                 "tipoMovimento":"M1","suframa":false,
+                                 "materiaPrimaOuBemComReducaoBaseNegativa":false,
+                                 "notaOrigemBonificacao":false,"devolucaoEmFilialBlocoK":false}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cstPis").value("01"))
+                .andExpect(jsonPath("$.cstCofins").value("02"))
+                .andExpect(jsonPath("$.regra").value("TABELA"));
+    }
+
+    @Test
+    void determinarSemMatchEspecificoCaiNoCuringaTotalDaCascata() throws Exception {
+        String token = token("FE16");
+        criarRegraPiscoent("5103", "TT", "TT", "TT", false, "99", "0.0000", "99", "0.0000");
+
+        mockMvc.perform(post("/api/fiscal-entrada/pis-cofins/determinar")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"cfop":"5103","linhaProduto":"L9","codigoProduto":"P9",
+                                 "tipoMovimento":"M9","suframa":false,
+                                 "materiaPrimaOuBemComReducaoBaseNegativa":false,
+                                 "notaOrigemBonificacao":false,"devolucaoEmFilialBlocoK":false}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cstPis").value("99"))
+                .andExpect(jsonPath("$.cstCofins").value("99"))
+                .andExpect(jsonPath("$.regra").value("TABELA"));
+    }
+
+    @Test
+    void determinarComDevolucaoEmFilialBlocoKReclassificaCstsDaTabela() throws Exception {
+        String token = token("FE17");
+        criarRegraPiscoent("5104", "L1", "P1", "M1", false, "01", "1.6500", "04", "3.0000");
+
+        mockMvc.perform(post("/api/fiscal-entrada/pis-cofins/determinar")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"cfop":"5104","linhaProduto":"L1","codigoProduto":"P1",
+                                 "tipoMovimento":"M1","suframa":false,
+                                 "materiaPrimaOuBemComReducaoBaseNegativa":false,
+                                 "notaOrigemBonificacao":false,"devolucaoEmFilialBlocoK":true}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cstPis").value("50"))
+                .andExpect(jsonPath("$.cstCofins").value("70"))
+                .andExpect(jsonPath("$.regra").value("TABELA_BLOCO_K"));
+    }
+
+    @Test
+    void cadastrarRegraComSucessoPersisteDeVerdade() throws Exception {
+        String token = token("FE18");
+
+        String resposta = mockMvc.perform(post("/api/fiscal-entrada/pis-cofins/regras")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"cfop":"5105","linha":"L2","produto":"P2","tipoMovimento":"M2",
+                                 "suframa":true,"cstPis":"06","aliquotaPis":0,
+                                 "cstCofins":"06","aliquotaCofins":0}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.cfop").value("5105"))
+                .andReturn().getResponse().getContentAsString();
+        long id = objectMapper.readTree(resposta).get("id").asLong();
+
+        RegraPiscoent relida = regraPiscoentRepository.findById(id).orElseThrow();
+        assertThat(relida.getProduto()).isEqualTo("P2");
+        assertThat(relida.isSuframa()).isTrue();
+        assertThat(relida.getCstPis()).isEqualTo("06");
     }
 }
