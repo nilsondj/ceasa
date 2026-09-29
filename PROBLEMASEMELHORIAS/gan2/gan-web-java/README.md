@@ -1790,10 +1790,10 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 1136 testes unitários passam de verdade** (105 de Cadastros + 30 de Estoque + 73 de
+   - **Os 1143 testes unitários passam de verdade** (105 de Cadastros + 30 de Estoque + 73 de
      Trocas e Devoluções + 80 de Catálogo de Produtos + 55 de Vendas/PDV/Comissões + 54 de
      Financeiro + 166 de Preços/Frete/Parâmetros + 245 de Integrações Externas/RH/Diversos + 71 de
-     Lista de Casamento + 135 de Fiscal Saída + 111 de Fiscal Entrada/EDI) — não só compilam.
+     Lista de Casamento + 135 de Fiscal Saída + 118 de Fiscal Entrada/EDI) — não só compilam.
      Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões anteriores deste
      projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
@@ -2099,6 +2099,15 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      `registrarEvento` (e salvando de novo depois, já que o método só atualiza o status em
      memória). Verificado empiricamente: reverter a correção faz 11 dos 16 casos falharem
      exatamente como antes.
+   - **Ampliação de `FiscalEntradaControllerIT` para `ImportacaoRpsController`** (7 casos) —
+     fecha o módulo Fiscal Entrada/EDI. Cobre a importação de linha de retorno de RPS/NFS-e
+     (inscrição municipal/RPS não encontrados rejeitados, cancelamento disparado só na primeira
+     vez que a nota chega cancelada, nota válida grava número+data) e a contabilização pós-
+     importação (nota não contabilizada com NFS-e indica que deve contabilizar, status de
+     transição "4" indica aguardando envio de cancelamento). `ImportacaoRpsService`/
+     `NfseContabilizacaoService` já tinham teste unitário dedicado; aqui o foco é a integração
+     HTTP. Nenhum risco do padrão de entidade desanexada — os resultados são records calculados
+     em memória, sem nenhuma entidade envolvida.
 3. **Confirmação independente**: um `target/surefire-reports/` de uma execução real de `mvn test`
    (feita fora desta sessão, provavelmente pelo usuário num ambiente com Maven) foi encontrado no
    projeto, cobrindo os 24 testes originais de Cadastros — **0 falhas**, batendo exatamente com a
@@ -2138,7 +2147,7 @@ desenvolvimento/CI.)
    `TrocaControllerBehaviorIT`, `FinanceiroControllerIT`, `ListaCasamentoControllerIT`,
    `FiscalEntradaControllerIT`, `DiversosControllerIT`, `CrmControllerIT`, `CatalogoControllerIT`,
    `PontosVendedorControllerIT`, `PontoTacControllerIT`, `ComissoesControllerIT`,
-   `AssistenciaTecnicaControllerIT` — 161 casos, 32 de 47 controllers cobertos; ver "Como rodar",
+   `AssistenciaTecnicaControllerIT` — 168 casos, 33 de 47 controllers cobertos; ver "Como rodar",
    item 2) — juntas, pegaram os dois bugs estruturais, o bug de 401/403, e **8 bugs reais** (6 de
    mutação/leitura sem transação — bloqueio de cliente não persistido, liberação de reserva de
    estoque, aprovação de normativo quebrando em qualquer chamada, contagem de ocorrência
@@ -2152,7 +2161,7 @@ desenvolvimento/CI.)
    padrão específico pendente (o 8º bug é de uma classe diferente, não de entidade desanexada — ver
    item acima). Ainda falta: round-trip para o restante das dezenas de entidades do
    projeto (29 de ~64 cobertas hoje) e testes de **comportamento de negócio** (corpo/resposta,
-   regras de validação, casos de sucesso e erro específicos de cada domínio) para os outros 15
+   regras de validação, casos de sucesso e erro específicos de cada domínio) para os outros 14
    controllers ainda sem nenhum teste de `MockMvc`; as queries customizadas dos repositórios, a
    matriz de papéis, e a
    varredura de bugs de transação/entidade-desanexada em controllers já estão cobertas.

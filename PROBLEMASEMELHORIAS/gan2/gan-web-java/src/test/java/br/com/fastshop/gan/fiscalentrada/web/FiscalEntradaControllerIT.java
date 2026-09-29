@@ -26,11 +26,14 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Testes de comportamento de negócio para {@code SaldoTerceiroController},
- * {@code ControleIcmsStController} e {@code PisCofinsEntradaController} — nenhuma das entidades
- * envolvidas ({@code SaldoTerceiro}/{@code ResultadoPisCofins} são records calculados em memória;
+ * {@code ControleIcmsStController}, {@code PisCofinsEntradaController} e
+ * {@code ImportacaoRpsController} — nenhuma das entidades envolvidas
+ * ({@code SaldoTerceiro}/{@code ResultadoPisCofins}/{@code ResultadoImportacaoRps}/
+ * {@code ResultadoContabilizacaoNfse} são records calculados em memória;
  * {@code ControleIcmsSt}/{@code RegraPiscoent} não têm nenhuma associação, só colunas escalares)
  * pode disparar o padrão de bug de entidade desanexada, então este teste foca em regra de negócio,
- * sem {@code TestTransaction}.
+ * sem {@code TestTransaction}. {@code ImportacaoRpsService}/{@code NfseContabilizacaoService} já
+ * têm teste unitário dedicado; aqui o foco é a integração HTTP (request → serviço → resposta).
  */
 @SpringBootTest(classes = GanCadastrosApplication.class)
 @AutoConfigureMockMvc
@@ -406,5 +409,118 @@ class FiscalEntradaControllerIT {
         assertThat(relida.getProduto()).isEqualTo("P2");
         assertThat(relida.isSuframa()).isTrue();
         assertThat(relida.getCstPis()).isEqualTo("06");
+    }
+
+    // ---- ImportacaoRpsController ----
+
+    @Test
+    void processarLinhaComInscricaoMunicipalNaoEncontradaRetorna422() throws Exception {
+        String token = token("FE19");
+
+        mockMvc.perform(post("/api/fiscal-entrada/rps/processar-linha")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"inscricaoMunicipalPrestadorEncontrada":false,"rpsEncontrado":true,
+                                 "situacaoNota":"VALIDA","numeroNfse":100,"dataNfse":"2026-06-01",
+                                 "notaJaCanceladaAntes":false}
+                                """))
+                .andExpect(status().isUnprocessableEntity());
+    }
+
+    @Test
+    void processarLinhaComRpsNaoEncontradoRetorna422() throws Exception {
+        String token = token("FE20");
+
+        mockMvc.perform(post("/api/fiscal-entrada/rps/processar-linha")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"inscricaoMunicipalPrestadorEncontrada":true,"rpsEncontrado":false,
+                                 "situacaoNota":"VALIDA","numeroNfse":100,"dataNfse":"2026-06-01",
+                                 "notaJaCanceladaAntes":false}
+                                """))
+                .andExpect(status().isUnprocessableEntity());
+    }
+
+    @Test
+    void processarLinhaComNotaCanceladaPelaPrimeiraVezDisparaCancelamento() throws Exception {
+        String token = token("FE21");
+
+        mockMvc.perform(post("/api/fiscal-entrada/rps/processar-linha")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"inscricaoMunicipalPrestadorEncontrada":true,"rpsEncontrado":true,
+                                 "situacaoNota":"CANCELADA","numeroNfse":200,"notaJaCanceladaAntes":false}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dispararCancelamento").value(true))
+                .andExpect(jsonPath("$.numeroNfseCancelamento").value(200));
+    }
+
+    @Test
+    void processarLinhaComNotaJaCanceladaAntesNaoDisparaCancelamentoDeNovo() throws Exception {
+        String token = token("FE22");
+
+        mockMvc.perform(post("/api/fiscal-entrada/rps/processar-linha")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"inscricaoMunicipalPrestadorEncontrada":true,"rpsEncontrado":true,
+                                 "situacaoNota":"CANCELADA","numeroNfse":200,"notaJaCanceladaAntes":true}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dispararCancelamento").value(false));
+    }
+
+    @Test
+    void processarLinhaComNotaValidaRetornaNumeroEDataDaNfse() throws Exception {
+        String token = token("FE23");
+
+        mockMvc.perform(post("/api/fiscal-entrada/rps/processar-linha")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"inscricaoMunicipalPrestadorEncontrada":true,"rpsEncontrado":true,
+                                 "situacaoNota":"VALIDA","numeroNfse":300,"dataNfse":"2026-06-15",
+                                 "notaJaCanceladaAntes":false}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dispararCancelamento").value(false))
+                .andExpect(jsonPath("$.numeroNfse").value(300))
+                .andExpect(jsonPath("$.dataEmissaoNfse").value("2026-06-15"));
+    }
+
+    @Test
+    void contabilizarComNotaNaoContabilizadaENfseIndicaDeveContabilizar() throws Exception {
+        String token = token("FE24");
+
+        mockMvc.perform(post("/api/fiscal-entrada/rps/contabilizar")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"flagContabilizado":false,"numeroNfse":400,"numeroNfseCancelamento":0,
+                                 "statusAtual":"1","cartaoPosa":false}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deveContabilizar").value(true))
+                .andExpect(jsonPath("$.deveContabilizarAvp").value(false));
+    }
+
+    @Test
+    void contabilizarComStatusDeTransicaoIndicaAguardandoEnvioCancelamento() throws Exception {
+        String token = token("FE25");
+
+        mockMvc.perform(post("/api/fiscal-entrada/rps/contabilizar")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"flagContabilizado":false,"numeroNfse":500,"numeroNfseCancelamento":0,
+                                 "statusAtual":"4","cartaoPosa":true}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deveContabilizarAvp").value(true))
+                .andExpect(jsonPath("$.novoStatus").value("6"));
     }
 }
