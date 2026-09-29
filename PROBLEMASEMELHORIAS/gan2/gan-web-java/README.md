@@ -1790,9 +1790,9 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 1143 testes unitários passam de verdade** (105 de Cadastros + 30 de Estoque + 73 de
+   - **Os 1158 testes unitários passam de verdade** (105 de Cadastros + 30 de Estoque + 73 de
      Trocas e Devoluções + 80 de Catálogo de Produtos + 55 de Vendas/PDV/Comissões + 54 de
-     Financeiro + 166 de Preços/Frete/Parâmetros + 245 de Integrações Externas/RH/Diversos + 71 de
+     Financeiro + 166 de Preços/Frete/Parâmetros + 245 de Integrações Externas/RH/Diversos + 86 de
      Lista de Casamento + 135 de Fiscal Saída + 118 de Fiscal Entrada/EDI) — não só compilam.
      Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões anteriores deste
      projeto, na ausência de `mvn`).
@@ -2108,6 +2108,25 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      `NfseContabilizacaoService` já tinham teste unitário dedicado; aqui o foco é a integração
      HTTP. Nenhum risco do padrão de entidade desanexada — os resultados são records calculados
      em memória, sem nenhuma entidade envolvida.
+   - **`HomologacaoCodigoBarrasControllerIT`** (12 casos) e **`RegistroStatusAfControllerIT`**
+     (3 casos) — fecham o módulo Lista de Casamento (homologação/integração), e com ele os 47
+     controllers do projeto ganham a última peça de cobertura de comportamento pendente nessa
+     frente. O primeiro cobre `FichaHomologacaoController` (aprovação paralela por tipo — não
+     sequencial, replicando o legado —, bloqueio por MDM ativo, campos obrigatórios não
+     preenchidos, aprovação contábil registrando o incentivo "MP do Bem", segunda aprovação do
+     mesmo tipo não sobrescreve a primeira) e `RegistroCodigoBarrasController` (cadastro com
+     persistência real, bloqueio por MDM ativo, duplicidade de produto, precedência do EAN Fast
+     Shop sobre o comercial quando divergem, resolução de EAN para pedido de compra vs. venda
+     normal). O segundo fecha `RegistroStatusAfController` — o único ponto do projeto inteiro que
+     acessa `item.getLista().getId()` sobre uma associação lazy, a "6ª achado, de baixa confiança"
+     da auditoria de 47 controllers, nunca corrigido porque a análise estática já indicava que
+     acesso a `.getId()` de um proxy não dispara `LazyInitializationException`. Em vez de deixar
+     essa conclusão só na auditoria, o teste usa `TestTransaction` para forçar uma fronteira de
+     transação real entre a leitura do item e a chamada do controller e comprova empiricamente que
+     o raciocínio estava certo — não há mais nenhum achado da auditoria original sem confirmação
+     direta por teste. Nenhuma das quatro entidades do módulo (`FichaHomologacao`/
+     `RegistroCodigoBarras`/`RegistroStatusAf`, e `ItemListaCasamento` já coberta antes) precisou
+     de `TestTransaction` fora desse único caso.
 3. **Confirmação independente**: um `target/surefire-reports/` de uma execução real de `mvn test`
    (feita fora desta sessão, provavelmente pelo usuário num ambiente com Maven) foi encontrado no
    projeto, cobrindo os 24 testes originais de Cadastros — **0 falhas**, batendo exatamente com a
@@ -2147,7 +2166,8 @@ desenvolvimento/CI.)
    `TrocaControllerBehaviorIT`, `FinanceiroControllerIT`, `ListaCasamentoControllerIT`,
    `FiscalEntradaControllerIT`, `DiversosControllerIT`, `CrmControllerIT`, `CatalogoControllerIT`,
    `PontosVendedorControllerIT`, `PontoTacControllerIT`, `ComissoesControllerIT`,
-   `AssistenciaTecnicaControllerIT` — 168 casos, 33 de 47 controllers cobertos; ver "Como rodar",
+   `AssistenciaTecnicaControllerIT`, `HomologacaoCodigoBarrasControllerIT`,
+   `RegistroStatusAfControllerIT` — 183 casos, 36 de 47 controllers cobertos; ver "Como rodar",
    item 2) — juntas, pegaram os dois bugs estruturais, o bug de 401/403, e **8 bugs reais** (6 de
    mutação/leitura sem transação — bloqueio de cliente não persistido, liberação de reserva de
    estoque, aprovação de normativo quebrando em qualquer chamada, contagem de ocorrência
@@ -2161,7 +2181,7 @@ desenvolvimento/CI.)
    padrão específico pendente (o 8º bug é de uma classe diferente, não de entidade desanexada — ver
    item acima). Ainda falta: round-trip para o restante das dezenas de entidades do
    projeto (29 de ~64 cobertas hoje) e testes de **comportamento de negócio** (corpo/resposta,
-   regras de validação, casos de sucesso e erro específicos de cada domínio) para os outros 14
+   regras de validação, casos de sucesso e erro específicos de cada domínio) para os outros 11
    controllers ainda sem nenhum teste de `MockMvc`; as queries customizadas dos repositórios, a
    matriz de papéis, e a
    varredura de bugs de transação/entidade-desanexada em controllers já estão cobertas.
