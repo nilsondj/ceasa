@@ -1790,9 +1790,9 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 1158 testes unitários passam de verdade** (105 de Cadastros + 30 de Estoque + 73 de
+   - **Os 1186 testes unitários passam de verdade** (105 de Cadastros + 30 de Estoque + 73 de
      Trocas e Devoluções + 80 de Catálogo de Produtos + 55 de Vendas/PDV/Comissões + 54 de
-     Financeiro + 166 de Preços/Frete/Parâmetros + 245 de Integrações Externas/RH/Diversos + 86 de
+     Financeiro + 194 de Preços/Frete/Parâmetros + 245 de Integrações Externas/RH/Diversos + 86 de
      Lista de Casamento + 135 de Fiscal Saída + 118 de Fiscal Entrada/EDI) — não só compilam.
      Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões anteriores deste
      projeto, na ausência de `mvn`).
@@ -2127,6 +2127,28 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      direta por teste. Nenhuma das quatro entidades do módulo (`FichaHomologacao`/
      `RegistroCodigoBarras`/`RegistroStatusAf`, e `ItemListaCasamento` já coberta antes) precisou
      de `TestTransaction` fora desse único caso.
+   - **`ParametrosControllerIT`** (28 casos) — fecha o módulo Preços/Frete/Parâmetros, cobrindo os
+     9 controllers que ainda não tinham teste de `MockMvc`: `CfopController` (determinação de CFOP
+     de venda interna com/sem substituição tributária, determinação por tabela de decisão
+     configurável de sufixo, ausência de sufixo cadastrado retornando 422, cadastro de sufixo),
+     `FeriadoController` (feriado nacional fixo reconhecido mesmo sem nenhum cadastro em banco,
+     data comum retornando falso, dia útil nunca cai em fim de semana), `FreteController`
+     (determinação de tipo de transporte, decisão de cobrança, cálculo de frete por pedido com
+     tabela cadastrada/ausente), `ParametroFilialController`, `PrazoRemessaController` (filial sem
+     cadastro cai no padrão de 5 dias, filial cadastrada retorna o prazo do dia da semana correto),
+     `FaturaFreteTransportadoraController` (validação de cabeçalho, reconciliação de totais
+     sempre pelo maior valor, rateio proporcional com a última nota absorvendo o resíduo de
+     arredondamento, efetivação idempotente — primeira chamada gera título e retorna `true`,
+     chamadas seguintes retornam `false`), `PlanoCelularController` (importação de plano com
+     operadora cadastrada persistindo de verdade, operadora não cadastrada rejeitada, esgotamento
+     de rebate sem nenhum preço vinculado não falha) e `TabelaPrecoItemController` (recálculo com
+     persistência real, item inexistente, listagem por tabela). Todos os serviços de negócio
+     envolvidos já tinham teste unitário dedicado (o módulo é o mais coberto do projeto nesse
+     nível), então o foco foi só a integração HTTP. Dois erros pegos na escrita do próprio teste,
+     não no código de produção: um código de transportadora de 7 caracteres estourando a coluna
+     `VARCHAR(6)`, e uma data de vencimento fixa que ficou no passado por causa da duração da
+     sessão — ambos corrigidos antes de rodar pela primeira vez com sucesso. Nenhuma das entidades
+     do módulo tem associação.
 3. **Confirmação independente**: um `target/surefire-reports/` de uma execução real de `mvn test`
    (feita fora desta sessão, provavelmente pelo usuário num ambiente com Maven) foi encontrado no
    projeto, cobrindo os 24 testes originais de Cadastros — **0 falhas**, batendo exatamente com a
@@ -2167,8 +2189,9 @@ desenvolvimento/CI.)
    `FiscalEntradaControllerIT`, `DiversosControllerIT`, `CrmControllerIT`, `CatalogoControllerIT`,
    `PontosVendedorControllerIT`, `PontoTacControllerIT`, `ComissoesControllerIT`,
    `AssistenciaTecnicaControllerIT`, `HomologacaoCodigoBarrasControllerIT`,
-   `RegistroStatusAfControllerIT` — 183 casos, 36 de 47 controllers cobertos; ver "Como rodar",
-   item 2) — juntas, pegaram os dois bugs estruturais, o bug de 401/403, e **8 bugs reais** (6 de
+   `RegistroStatusAfControllerIT`, `ParametrosControllerIT` — 211 casos, 45 de 47 controllers
+   cobertos; ver "Como rodar", item 2) — juntas, pegaram os dois bugs estruturais, o bug de
+   401/403, e **8 bugs reais** (6 de
    mutação/leitura sem transação — bloqueio de cliente não persistido, liberação de reserva de
    estoque, aprovação de normativo quebrando em qualquer chamada, contagem de ocorrência
    EDI-frete, cancelamento de ordem de coleta, adicionar item/capturar série numa ficha de troca —
@@ -2181,8 +2204,9 @@ desenvolvimento/CI.)
    padrão específico pendente (o 8º bug é de uma classe diferente, não de entidade desanexada — ver
    item acima). Ainda falta: round-trip para o restante das dezenas de entidades do
    projeto (29 de ~64 cobertas hoje) e testes de **comportamento de negócio** (corpo/resposta,
-   regras de validação, casos de sucesso e erro específicos de cada domínio) para os outros 11
-   controllers ainda sem nenhum teste de `MockMvc`; as queries customizadas dos repositórios, a
+   regras de validação, casos de sucesso e erro específicos de cada domínio) para os outros 2
+   controllers ainda sem nenhum teste de `MockMvc` (`FiscalSaidaController` e
+   `OcorrenciaArquivoFreteController`); as queries customizadas dos repositórios, a
    matriz de papéis, e a
    varredura de bugs de transação/entidade-desanexada em controllers já estão cobertas.
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
