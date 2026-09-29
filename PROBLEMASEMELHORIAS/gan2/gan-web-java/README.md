@@ -1790,7 +1790,7 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 964 testes unitários passam de verdade** (90 de Cadastros + 20 de Estoque + 63 de
+   - **Os 978 testes unitários passam de verdade** (104 de Cadastros + 20 de Estoque + 63 de
      Trocas e Devoluções + 61 de Catálogo de Produtos + 41 de Vendas/PDV/Comissões + 48 de
      Financeiro + 164 de Preços/Frete/Parâmetros + 183 de Integrações Externas/RH/Diversos + 56 de
      Lista de Casamento + 135 de Fiscal Saída + 92 de Fiscal Entrada/EDI) — não só compilam.
@@ -1878,6 +1878,19 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      (`FichaTecnica`), enum duplo com `@UniqueConstraint` (`NotaFiscalSaida`). Passou de primeira —
      evidência adicional (junto com a leva 1 e os 7 repositórios com `@Query`) de que os dois bugs
      estruturais já descritos acima eram sistêmicos e não sobrou nenhum outro do mesmo tipo.
+   - **Primeira leva de testes de comportamento de controller** (`CadastrosControllerIT`,
+     `@SpringBootTest` + `@AutoConfigureMockMvc`, 14 casos) — cobre `AutenticacaoController`,
+     `CepController`, `PessoaController` e `UsuarioController`; nenhum dos 47 controllers do
+     projeto tinha teste batendo no endpoint real antes disso (só unitários de serviço, que nunca
+     passam pelo `DispatcherServlet`/binding/validação). Cada caso bate no endpoint via `MockMvc` e
+     relê via repositório numa chamada separada, em vez de confiar na resposta HTTP — foi essa
+     releitura que achou um bug real: `PessoaController.bloquear`/`desbloquear` buscavam a
+     `Pessoa` via `PessoaService.buscarPorCodigo` (não-`@Transactional`, retorna entidade já
+     desanexada, já que `spring.jpa.open-in-view=false`) e mutavam o objeto em memória sem nenhum
+     `save` explícito — a API respondia 200 com o corpo "certo", mas o bloqueio nunca era gravado
+     no banco. Corrigido movendo a transação para dois novos métodos `@Transactional` em
+     `PessoaService` (`bloquear`/`desbloquear`, busca+mutação+`save` na mesma transação), com o
+     controller agora só orquestrando a chamada.
 3. **Confirmação independente**: um `target/surefire-reports/` de uma execução real de `mvn test`
    (feita fora desta sessão, provavelmente pelo usuário num ambiente com Maven) foi encontrado no
    projeto, cobrindo os 24 testes originais de Cadastros — **0 falhas**, batendo exatamente com a
@@ -1911,14 +1924,16 @@ desenvolvimento/CI.)
 2. Expandir a cobertura de integração além de `GanCadastrosApplicationIT` (contexto completo +
    Flyway + mapeamento JPA), `EntityPersistenceRoundTripIT`/`EntityPersistenceRoundTripLote2IT`
    (persiste/relê 19 entidades reais de 16 módulos/submódulos distantes ao todo), os 7 testes de
-   repositório com query customizada e `SecurityConfigIT` (matriz de autorização completa, 58
-   casos — ver "Como rodar", item 2) — juntos, pegaram os dois bugs estruturais e o bug de 401/403
-   descritos em "Como rodar". Ainda falta: round-trip para o restante das dezenas de entidades do
-   projeto (19 de ~64 cobertas hoje, entre as duas levas + repositórios + `SecurityConfigIT`) e
-   testes de corpo/comportamento de negócio dos endpoints REST em si (`@WebMvcTest`/`MockMvc` por
-   controller — `SecurityConfigIT` cobre só a camada de autorização, não valida request/response de
-   nenhum controller, e nenhum dos 47 controllers tem teste de comportamento ainda); as queries
-   customizadas dos repositórios e a matriz de papéis já estão cobertas.
+   repositório com query customizada, `SecurityConfigIT` (matriz de autorização completa, 58
+   casos) e `CadastrosControllerIT` (14 casos, 4 dos 47 controllers — ver "Como rodar", item 2) —
+   juntas, pegaram os dois bugs estruturais, o bug de 401/403 e o bug de bloqueio/desbloqueio de
+   cliente não persistido descritos em "Como rodar". Ainda falta: round-trip para o restante das
+   dezenas de entidades do projeto (19 de ~64 cobertas hoje) e testes de comportamento dos outros
+   43 controllers ainda sem nenhum teste de `MockMvc` (só o módulo Cadastros tem hoje — o mesmo
+   padrão de "bater no endpoint e reler via repositório", não confiar só na resposta HTTP,
+   provavelmente vale a pena repetir nos módulos com mutação de estado mais arriscada: Trocas,
+   Financeiro, Estoque); as queries customizadas dos repositórios e a matriz de papéis já estão
+   cobertas.
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
    (`gan-web`?), já que o projeto cresceu além do módulo Cadastros — adiado para não causar
    churn desnecessário enquanto o projeto ainda está em fase de prova de conceito.

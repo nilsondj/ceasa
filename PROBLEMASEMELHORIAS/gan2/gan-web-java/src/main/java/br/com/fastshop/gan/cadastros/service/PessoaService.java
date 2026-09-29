@@ -19,10 +19,12 @@ public class PessoaService {
 
     private final PessoaRepository pessoaRepository;
     private final CepService cepService;
+    private final CreditoService creditoService;
 
-    public PessoaService(PessoaRepository pessoaRepository, CepService cepService) {
+    public PessoaService(PessoaRepository pessoaRepository, CepService cepService, CreditoService creditoService) {
         this.pessoaRepository = pessoaRepository;
         this.cepService = cepService;
+        this.creditoService = creditoService;
     }
 
     /**
@@ -65,5 +67,29 @@ public class PessoaService {
     public Pessoa buscarPorCodigo(String codigo) {
         return pessoaRepository.findById(codigo)
                 .orElseThrow(() -> new RegraNegocioException("Pessoa não encontrada: " + codigo));
+    }
+
+    /**
+     * Bloqueio/desbloqueio manual persistidos numa única transação — {@link #buscarPorCodigo} não
+     * é {@code @Transactional} (a entidade retornada já vem desanexada, já que
+     * {@code spring.jpa.open-in-view=false}), então mutar {@link Pessoa} fora de uma transação que
+     * também a grava nunca chega ao banco (a resposta da API parecia certa, mas nada era
+     * persistido — bug encontrado por {@code PessoaControllerIT}, que relê via repositório depois
+     * da chamada). {@link CreditoService#bloquearManualmente}/{@code #desbloquearManualmente} só
+     * mutam o objeto em memória por design (ver Javadoc de {@link CreditoService}) — quem chama é
+     * responsável por persistir, e agora é aqui, não mais no controller.
+     */
+    @Transactional
+    public Pessoa bloquear(String codigo, String motivo, String usuarioResponsavel) {
+        Pessoa pessoa = buscarPorCodigo(codigo);
+        creditoService.bloquearManualmente(pessoa, motivo, usuarioResponsavel);
+        return pessoaRepository.save(pessoa);
+    }
+
+    @Transactional
+    public Pessoa desbloquear(String codigo, String usuarioResponsavel) {
+        Pessoa pessoa = buscarPorCodigo(codigo);
+        creditoService.desbloquearManualmente(pessoa, usuarioResponsavel);
+        return pessoaRepository.save(pessoa);
     }
 }

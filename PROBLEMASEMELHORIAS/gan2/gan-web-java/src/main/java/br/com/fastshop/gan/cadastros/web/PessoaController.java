@@ -3,7 +3,6 @@ package br.com.fastshop.gan.cadastros.web;
 import br.com.fastshop.gan.cadastros.domain.LogAlteracaoCliente;
 import br.com.fastshop.gan.cadastros.domain.Pessoa;
 import br.com.fastshop.gan.cadastros.repository.LogAlteracaoClienteRepository;
-import br.com.fastshop.gan.cadastros.service.CreditoService;
 import br.com.fastshop.gan.cadastros.service.PessoaService;
 import br.com.fastshop.gan.cadastros.web.dto.BloqueioRequest;
 import br.com.fastshop.gan.cadastros.web.dto.PessoaRequest;
@@ -30,13 +29,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class PessoaController {
 
     private final PessoaService pessoaService;
-    private final CreditoService creditoService;
     private final LogAlteracaoClienteRepository logAlteracaoClienteRepository;
 
-    public PessoaController(PessoaService pessoaService, CreditoService creditoService,
+    public PessoaController(PessoaService pessoaService,
                              LogAlteracaoClienteRepository logAlteracaoClienteRepository) {
         this.pessoaService = pessoaService;
-        this.creditoService = creditoService;
         this.logAlteracaoClienteRepository = logAlteracaoClienteRepository;
     }
 
@@ -72,15 +69,13 @@ public class PessoaController {
     @PostMapping("/{codigo}/bloquear")
     public PessoaResponse bloquear(@PathVariable String codigo, @Valid @RequestBody BloqueioRequest request,
                                     Authentication authentication) {
-        Pessoa pessoa = pessoaService.buscarPorCodigo(codigo);
-        creditoService.bloquearManualmente(pessoa, request.motivo(), nomeUsuario(authentication));
+        Pessoa pessoa = pessoaService.bloquear(codigo, request.motivo(), nomeUsuario(authentication));
         return PessoaResponse.de(pessoa);
     }
 
     @PostMapping("/{codigo}/desbloquear")
     public PessoaResponse desbloquear(@PathVariable String codigo, Authentication authentication) {
-        Pessoa pessoa = pessoaService.buscarPorCodigo(codigo);
-        creditoService.desbloquearManualmente(pessoa, nomeUsuario(authentication));
+        Pessoa pessoa = pessoaService.desbloquear(codigo, nomeUsuario(authentication));
         return PessoaResponse.de(pessoa);
     }
 
