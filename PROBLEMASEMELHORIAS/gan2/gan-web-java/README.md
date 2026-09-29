@@ -1790,10 +1790,10 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 954 testes unitários passam de verdade** (89 de Cadastros + 20 de Estoque + 63 de
-     Trocas e Devoluções + 61 de Catálogo de Produtos + 40 de Vendas/PDV/Comissões + 47 de
-     Financeiro + 163 de Preços/Frete/Parâmetros + 179 de Integrações Externas/RH/Diversos + 55 de
-     Lista de Casamento + 134 de Fiscal Saída + 92 de Fiscal Entrada/EDI) — não só compilam.
+   - **Os 964 testes unitários passam de verdade** (90 de Cadastros + 20 de Estoque + 63 de
+     Trocas e Devoluções + 61 de Catálogo de Produtos + 41 de Vendas/PDV/Comissões + 48 de
+     Financeiro + 164 de Preços/Frete/Parâmetros + 183 de Integrações Externas/RH/Diversos + 56 de
+     Lista de Casamento + 135 de Fiscal Saída + 92 de Fiscal Entrada/EDI) — não só compilam.
      Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões anteriores deste
      projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
@@ -1869,6 +1869,15 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      403, igual a "autenticado mas sem papel" — misturando os dois casos que a API precisa
      distinguir (401 vs. 403). Corrigido em `SecurityConfig` com
      `exceptionHandling().authenticationEntryPoint(new HttpStatusEntryPoint(UNAUTHORIZED))`.
+   - **Segunda leva de round-trip** (`EntityPersistenceRoundTripLote2IT`, 10 casos) — mais 9
+     entidades (`FichaTecnica`, `PedidoDevolucaoCompra`, `Marcacao`, `Fabricante`, `ReguaValor`,
+     `NotaFiscalSaida`, `FichaHomologacao`, `PrecoCelular`, `LiberacaoCredito`,
+     `LogAlteracaoCliente`) em 8 módulos/submódulos que a primeira leva não tocava — de novo
+     priorizando o mapeamento mais arriscado de cada um: `@EmbeddedId` de 4 campos
+     (`PrecoCelular.Chave`), chave natural não gerada (`Fabricante`), `@Version`/optimistic lock
+     (`FichaTecnica`), enum duplo com `@UniqueConstraint` (`NotaFiscalSaida`). Passou de primeira —
+     evidência adicional (junto com a leva 1 e os 7 repositórios com `@Query`) de que os dois bugs
+     estruturais já descritos acima eram sistêmicos e não sobrou nenhum outro do mesmo tipo.
 3. **Confirmação independente**: um `target/surefire-reports/` de uma execução real de `mvn test`
    (feita fora desta sessão, provavelmente pelo usuário num ambiente com Maven) foi encontrado no
    projeto, cobrindo os 24 testes originais de Cadastros — **0 falhas**, batendo exatamente com a
@@ -1900,15 +1909,16 @@ desenvolvimento/CI.)
 
 1. Resolver as 81 decisões de design listadas acima com o time de negócio.
 2. Expandir a cobertura de integração além de `GanCadastrosApplicationIT` (contexto completo +
-   Flyway + mapeamento JPA), `EntityPersistenceRoundTripIT` (persiste/relê 9 entidades reais de
-   8 módulos distantes), os 7 testes de repositório com query customizada e `SecurityConfigIT`
-   (matriz de autorização completa, 58 casos — ver "Como rodar", item 2) — juntos, pegaram os dois
-   bugs estruturais e o bug de 401/403 descritos em "Como rodar". Ainda faltam: round-trip para a
-   grande maioria das dezenas de entidades do projeto (só 9 têm hoje) e testes de
-   corpo/comportamento de negócio dos endpoints REST em si (`@WebMvcTest`/`MockMvc` por
+   Flyway + mapeamento JPA), `EntityPersistenceRoundTripIT`/`EntityPersistenceRoundTripLote2IT`
+   (persiste/relê 19 entidades reais de 16 módulos/submódulos distantes ao todo), os 7 testes de
+   repositório com query customizada e `SecurityConfigIT` (matriz de autorização completa, 58
+   casos — ver "Como rodar", item 2) — juntos, pegaram os dois bugs estruturais e o bug de 401/403
+   descritos em "Como rodar". Ainda falta: round-trip para o restante das dezenas de entidades do
+   projeto (19 de ~64 cobertas hoje, entre as duas levas + repositórios + `SecurityConfigIT`) e
+   testes de corpo/comportamento de negócio dos endpoints REST em si (`@WebMvcTest`/`MockMvc` por
    controller — `SecurityConfigIT` cobre só a camada de autorização, não valida request/response de
-   nenhum controller); as queries customizadas dos repositórios e a matriz de papéis já estão
-   cobertas.
+   nenhum controller, e nenhum dos 47 controllers tem teste de comportamento ainda); as queries
+   customizadas dos repositórios e a matriz de papéis já estão cobertas.
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
    (`gan-web`?), já que o projeto cresceu além do módulo Cadastros — adiado para não causar
    churn desnecessário enquanto o projeto ainda está em fase de prova de conceito.
