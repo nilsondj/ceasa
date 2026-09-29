@@ -1790,9 +1790,9 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 883 testes unitários passam de verdade** (31 de Cadastros + 17 de Estoque + 58 de
-     Trocas e Devoluções + 61 de Catálogo de Produtos + 38 de Vendas/PDV/Comissões + 47 de
-     Financeiro + 160 de Preços/Frete/Parâmetros + 179 de Integrações Externas/RH/Diversos + 55 de
+   - **Os 896 testes unitários passam de verdade** (31 de Cadastros + 20 de Estoque + 63 de
+     Trocas e Devoluções + 61 de Catálogo de Produtos + 40 de Vendas/PDV/Comissões + 47 de
+     Financeiro + 163 de Preços/Frete/Parâmetros + 179 de Integrações Externas/RH/Diversos + 55 de
      Lista de Casamento + 134 de Fiscal Saída + 92 de Fiscal Entrada/EDI) — não só compilam.
      Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões anteriores deste
      projeto, na ausência de `mvn`).
@@ -1843,6 +1843,19 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      quebrar silenciosamente. Passa limpo depois das duas correções acima; nenhuma entidade
      adicional revelou problema novo, o que é evidência de que os dois bugs eram sistêmicos
      (afetavam o projeto inteiro), não específicos de um módulo.
+   - **Primeira cobertura de repositório com queries customizadas** (`EstoqueRepositoryIT`,
+     `ReservaEstoqueRepositoryIT`, `ContadorSequenciaRepositoryIT`, `ParametroFilialRepositoryIT`,
+     `VigenciaComissaoMistaRepositoryIT`, `DevolucaoParcialRepositoryIT`,
+     `NumeroSerieTrocaRepositoryIT`) — os 7 repositórios do projeto com `@Query`/`@Lock` explícito
+     (chave composta via join de `@ManyToOne` em cascata, `coalesce` para "nenhum resultado",
+     `PESSIMISTIC_WRITE`, `Pageable` para pegar só o registro mais recente, exclusão da própria
+     ficha/de fichas finalizadas) não tinham nenhum teste que passasse pelo tradutor JPQL→SQL real
+     do Hibernate — um erro de sintaxe JPQL ou de nome de propriedade só aparece em tempo de
+     execução, nunca em `javac`. Usam `@SpringBootTest(classes = GanCadastrosApplication.class)`
+     (não `@DataJpaTest`: a slice de teste do Spring Boot falha ao subir só os beans JPA quando o
+     `@ComponentScan` do projeto está em `GanCadastrosApplication`, fora do pacote de cada
+     repositório — `@DataJpaTest` tentava instanciar a configuração de Spring Security completa e
+     quebrava por falta de `AuthenticationConfiguration`).
 3. **Confirmação independente**: um `target/surefire-reports/` de uma execução real de `mvn test`
    (feita fora desta sessão, provavelmente pelo usuário num ambiente com Maven) foi encontrado no
    projeto, cobrindo os 24 testes originais de Cadastros — **0 falhas**, batendo exatamente com a
@@ -1874,11 +1887,12 @@ desenvolvimento/CI.)
 
 1. Resolver as 81 decisões de design listadas acima com o time de negócio.
 2. Expandir a cobertura de integração além de `GanCadastrosApplicationIT` (contexto completo +
-   Flyway + mapeamento JPA) e `EntityPersistenceRoundTripIT` (persiste/relê 9 entidades reais de
-   8 módulos distantes — juntos, pegaram os dois bugs estruturais descritos em "Como rodar") para
-   `@DataJpaTest`/`@WebMvcTest` por módulo, cobrindo as entidades ainda não exercitadas (a grande
-   maioria — só 9 das dezenas de entidades do projeto têm round-trip real hoje), queries
-   customizadas dos repositórios, e os endpoints REST já expostos.
+   Flyway + mapeamento JPA), `EntityPersistenceRoundTripIT` (persiste/relê 9 entidades reais de
+   8 módulos distantes) e os 7 testes de repositório com query customizada já cobertos (ver "Como
+   rodar", item 2) — juntos, pegaram os dois bugs estruturais descritos em "Como rodar". Ainda
+   faltam: round-trip para a grande maioria das dezenas de entidades do projeto (só 9 têm hoje) e
+   testes dos endpoints REST já expostos (`@WebMvcTest` ou equivalente); as queries customizadas em
+   si (os 7 repositórios com `@Query`/`@Lock`) já estão cobertas.
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
    (`gan-web`?), já que o projeto cresceu além do módulo Cadastros — adiado para não causar
    churn desnecessário enquanto o projeto ainda está em fase de prova de conceito.
