@@ -47,6 +47,10 @@ public class GeraLogAtService {
                                      String observacao, String usuario) {
         LocalDateTime agora = LocalDateTime.now();
 
+        // Pré-condição: `ficha` precisa já ter um id persistido antes desta chamada -- caso
+        // contrário o Hibernate lança TransientObjectException ao tentar montar o parâmetro da
+        // consulta abaixo (bug real confirmado em CriacaoFichaService#criar, que agora salva a
+        // ficha antes de chamar este método pela primeira vez).
         Optional<LogFicha> ultimoLog = logFichaRepository.findFirstByFichaOrderBySequenciaDesc(ficha);
         int proximaSequencia = ultimoLog.map(l -> l.getSequencia() + 1).orElse(1);
         ultimoLog.ifPresent(log -> {

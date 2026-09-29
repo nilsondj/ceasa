@@ -1790,9 +1790,9 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 1120 testes unitários passam de verdade** (105 de Cadastros + 30 de Estoque + 73 de
+   - **Os 1136 testes unitários passam de verdade** (105 de Cadastros + 30 de Estoque + 73 de
      Trocas e Devoluções + 80 de Catálogo de Produtos + 55 de Vendas/PDV/Comissões + 54 de
-     Financeiro + 166 de Preços/Frete/Parâmetros + 229 de Integrações Externas/RH/Diversos + 71 de
+     Financeiro + 166 de Preços/Frete/Parâmetros + 245 de Integrações Externas/RH/Diversos + 71 de
      Lista de Casamento + 135 de Fiscal Saída + 111 de Fiscal Entrada/EDI) — não só compilam.
      Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões anteriores deste
      projeto, na ausência de `mvn`).
@@ -2080,6 +2080,25 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      rollback de `@Transactional` de cada teste e é compartilhado por toda a execução da JVM — os
      testes usam chaves de régua exclusivas e nunca reaproveitadas com valores diferentes, para não
      ficar refém de estado deixado por outro teste.
+   - **`AssistenciaTecnicaControllerIT`** (16 casos) — fecha o módulo Assistência Técnica, cobrindo
+     `FichaTecnicaController` (criação, duplicidade de série ativa, série "fake" rejeitada,
+     triagem/retriagem com e sem permissão, motivo em branco rejeitado por bean validation,
+     orçamento lançado e aprovado, arquivamento e recuperação restaurando o penúltimo par
+     evento/status do histórico, log em ordem decrescente) e `PedidoDevolucaoCompraController`
+     (criação com itens, vínculo com ficha técnica, fechamento que arquiva de verdade a ficha
+     vinculada com o evento correto, fechamento duplicado rejeitado). Cada serviço do módulo já
+     tinha teste unitário dedicado (com dependências mockadas), então o foco aqui é o ciclo de
+     vida via HTTP real — e foi justamente essa diferença que expôs um **8º bug real**: qualquer
+     criação de ficha técnica pela API quebrava sempre, porque `CriacaoFichaService.criar()`
+     chamava `GeraLogAtService.registrarEvento` para gravar o primeiro log **antes** de salvar a
+     ficha pela primeira vez — a ficha ainda transiente (sem id) fazia o Hibernate rejeitar a
+     consulta do último log com `TransientObjectException`, e mesmo contornando isso a linha de
+     log tem uma FK `NOT NULL` para a ficha, que ainda não existia. Nenhum teste anterior pegava
+     isso porque `CriacaoFichaServiceTest` mocka `GeraLogAtService` inteiro — o mock nunca executa
+     a query real contra um id transiente. Corrigido salvando a ficha antes da primeira chamada a
+     `registrarEvento` (e salvando de novo depois, já que o método só atualiza o status em
+     memória). Verificado empiricamente: reverter a correção faz 11 dos 16 casos falharem
+     exatamente como antes.
 3. **Confirmação independente**: um `target/surefire-reports/` de uma execução real de `mvn test`
    (feita fora desta sessão, provavelmente pelo usuário num ambiente com Maven) foi encontrado no
    projeto, cobrindo os 24 testes originais de Cadastros — **0 falhas**, batendo exatamente com a
@@ -2118,19 +2137,22 @@ desenvolvimento/CI.)
    `EstoqueControllerIT`, `NormaInternaControllerIT`, `TrocaControllerIT`,
    `TrocaControllerBehaviorIT`, `FinanceiroControllerIT`, `ListaCasamentoControllerIT`,
    `FiscalEntradaControllerIT`, `DiversosControllerIT`, `CrmControllerIT`, `CatalogoControllerIT`,
-   `PontosVendedorControllerIT`, `PontoTacControllerIT`, `ComissoesControllerIT` — 145 casos, 30
-   de 47 controllers cobertos; ver "Como rodar", item 2) — juntas, pegaram os dois
-   bugs estruturais, o bug de 401/403, e **7 bugs reais** (6 de mutação/leitura sem transação —
-   bloqueio de cliente não persistido, liberação de reserva de estoque, aprovação de normativo
-   quebrando em qualquer chamada, contagem de ocorrência EDI-frete, cancelamento de ordem de
-   coleta, adicionar item/capturar série numa ficha de troca — mais 1 de ordenação de flush do
-   Hibernate ao re-liberar um crédito) — todos descritos em "Como rodar". Uma auditoria dedicada
-   dos 47 controllers (6 agentes em paralelo) já varreu 100% deles contra o padrão de entidade
+   `PontosVendedorControllerIT`, `PontoTacControllerIT`, `ComissoesControllerIT`,
+   `AssistenciaTecnicaControllerIT` — 161 casos, 32 de 47 controllers cobertos; ver "Como rodar",
+   item 2) — juntas, pegaram os dois bugs estruturais, o bug de 401/403, e **8 bugs reais** (6 de
+   mutação/leitura sem transação — bloqueio de cliente não persistido, liberação de reserva de
+   estoque, aprovação de normativo quebrando em qualquer chamada, contagem de ocorrência
+   EDI-frete, cancelamento de ordem de coleta, adicionar item/capturar série numa ficha de troca —
+   mais 1 de ordenação de flush do Hibernate ao re-liberar um crédito, mais 1 de ordem de chamadas
+   entre serviços: criar uma ficha técnica sempre quebrava porque o primeiro log era gravado antes
+   da ficha ganhar um id) — todos descritos em "Como rodar". Uma auditoria dedicada dos 47
+   controllers (6 agentes em paralelo) já varreu 100% deles contra o padrão de entidade
    desanexada: 5 achados confirmados e corrigidos, 1 investigado e descartado (seguro por
    ID-only-proxy-access), 21 limpos, 20 sem risco — não há mais nenhum caso conhecido desse
-   padrão específico pendente. Ainda falta: round-trip para o restante das dezenas de entidades do
+   padrão específico pendente (o 8º bug é de uma classe diferente, não de entidade desanexada — ver
+   item acima). Ainda falta: round-trip para o restante das dezenas de entidades do
    projeto (29 de ~64 cobertas hoje) e testes de **comportamento de negócio** (corpo/resposta,
-   regras de validação, casos de sucesso e erro específicos de cada domínio) para os outros 17
+   regras de validação, casos de sucesso e erro específicos de cada domínio) para os outros 15
    controllers ainda sem nenhum teste de `MockMvc`; as queries customizadas dos repositórios, a
    matriz de papéis, e a
    varredura de bugs de transação/entidade-desanexada em controllers já estão cobertas.

@@ -61,6 +61,10 @@ public class CriacaoFichaService {
         ficha.setFlag(flag);
         ficha.setMotivo(motivo);
 
+        // A ficha precisa de um id real antes de GeraLogAtService gravar o primeiro log: a linha
+        // de log tem uma FK NOT NULL para a ficha, e uma entidade nunca salva não tem id (bug
+        // real confirmado: criar ficha tecnica sempre quebrava, ver GeraLogAtService).
+        fichaTecnicaRepository.save(ficha);
         geraLogAtService.registrarEvento(
                 ficha, EventoFicha.FICHA_CRIADA, StatusFicha.AGUARDANDO_TRIAGEM, "Ficha tecnica criada", usuario);
         return fichaTecnicaRepository.save(ficha);
