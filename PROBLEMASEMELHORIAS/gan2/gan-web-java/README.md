@@ -1790,9 +1790,9 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 1090 testes unitários passam de verdade** (105 de Cadastros + 30 de Estoque + 73 de
+   - **Os 1106 testes unitários passam de verdade** (105 de Cadastros + 30 de Estoque + 73 de
      Trocas e Devoluções + 80 de Catálogo de Produtos + 41 de Vendas/PDV/Comissões + 54 de
-     Financeiro + 166 de Preços/Frete/Parâmetros + 213 de Integrações Externas/RH/Diversos + 71 de
+     Financeiro + 166 de Preços/Frete/Parâmetros + 229 de Integrações Externas/RH/Diversos + 71 de
      Lista de Casamento + 135 de Fiscal Saída + 111 de Fiscal Entrada/EDI) — não só compilam.
      Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões anteriores deste
      projeto, na ausência de `mvn`).
@@ -2051,6 +2051,21 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      do dígito verificador EAN-13 foi pego e corrigido antes mesmo de compilar (não é um bug do
      código de produção, foi um erro na escrita do teste). Todos os 19 passaram de primeira depois
      da correção.
+   - **`PontosVendedorControllerIT`** (7 casos) e **`PontoTacControllerIT`** (9 casos) — fecham o
+     módulo RH. O primeiro cobre `PontosVendedorController` (consulta com extrato zerado sem
+     persistir nada, lançamento de ganho, débito com saldo suficiente/insuficiente, baixa manual
+     tratada como o mesmo débito comum) e serve de regressão para a correção estrutural
+     documentada em `PontosVendedorService`: o legado tinha dois caminhos de débito de pontos, um
+     com gate de saldo incompleto e outro sem gate nenhum, ambos capazes de deixar o saldo
+     negativo — unificados aqui num único método que sempre valida saldo antes de debitar. O
+     segundo cobre os 5 endpoints de `PontoTacController` (verificação de acesso liberado/bloqueado
+     por afastamento, importação de marcação por inserção/exclusão, autoliberação e liberação por
+     gerente de hora extra — incluindo o caso sem papel de gerente retornando 403 —, expurgo de
+     marcações com mais de 30 dias) focando na integração HTTP (montagem das consultas aos 5
+     repositórios envolvidos, mapeamento de resposta) já que cada serviço do motor de TAC
+     (`AcessoTacService`, `ConsistenciaPontoService`, `SujeitoTacService`,
+     `ImportacaoMarcacaoService`, `LiberacaoHeService`, `ExpurgoMarcacaoService`) já tem teste
+     unitário dedicado. Nenhuma entidade do módulo RH tem associação.
 3. **Confirmação independente**: um `target/surefire-reports/` de uma execução real de `mvn test`
    (feita fora desta sessão, provavelmente pelo usuário num ambiente com Maven) foi encontrado no
    projeto, cobrindo os 24 testes originais de Cadastros — **0 falhas**, batendo exatamente com a
@@ -2088,8 +2103,9 @@ desenvolvimento/CI.)
    casos) e os testes de comportamento de controller (`CadastrosControllerIT`,
    `EstoqueControllerIT`, `NormaInternaControllerIT`, `TrocaControllerIT`,
    `TrocaControllerBehaviorIT`, `FinanceiroControllerIT`, `ListaCasamentoControllerIT`,
-   `FiscalEntradaControllerIT`, `DiversosControllerIT`, `CrmControllerIT`, `CatalogoControllerIT`
-   — 115 casos, 25 de 47 controllers cobertos; ver "Como rodar", item 2) — juntas, pegaram os dois
+   `FiscalEntradaControllerIT`, `DiversosControllerIT`, `CrmControllerIT`, `CatalogoControllerIT`,
+   `PontosVendedorControllerIT`, `PontoTacControllerIT` — 131 casos, 27 de 47 controllers
+   cobertos; ver "Como rodar", item 2) — juntas, pegaram os dois
    bugs estruturais, o bug de 401/403, e **7 bugs reais** (6 de mutação/leitura sem transação —
    bloqueio de cliente não persistido, liberação de reserva de estoque, aprovação de normativo
    quebrando em qualquer chamada, contagem de ocorrência EDI-frete, cancelamento de ordem de
@@ -2100,7 +2116,7 @@ desenvolvimento/CI.)
    ID-only-proxy-access), 21 limpos, 20 sem risco — não há mais nenhum caso conhecido desse
    padrão específico pendente. Ainda falta: round-trip para o restante das dezenas de entidades do
    projeto (29 de ~64 cobertas hoje) e testes de **comportamento de negócio** (corpo/resposta,
-   regras de validação, casos de sucesso e erro específicos de cada domínio) para os outros 22
+   regras de validação, casos de sucesso e erro específicos de cada domínio) para os outros 20
    controllers ainda sem nenhum teste de `MockMvc`; as queries customizadas dos repositórios, a
    matriz de papéis, e a
    varredura de bugs de transação/entidade-desanexada em controllers já estão cobertas.
