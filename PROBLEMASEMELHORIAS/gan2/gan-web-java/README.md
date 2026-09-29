@@ -1790,10 +1790,10 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 987 testes unitários passam de verdade** (104 de Cadastros + 29 de Estoque + 63 de
+   - **Os 998 testes unitários passam de verdade** (105 de Cadastros + 29 de Estoque + 64 de
      Trocas e Devoluções + 61 de Catálogo de Produtos + 41 de Vendas/PDV/Comissões + 48 de
-     Financeiro + 164 de Preços/Frete/Parâmetros + 183 de Integrações Externas/RH/Diversos + 56 de
-     Lista de Casamento + 135 de Fiscal Saída + 92 de Fiscal Entrada/EDI) — não só compilam.
+     Financeiro + 166 de Preços/Frete/Parâmetros + 187 de Integrações Externas/RH/Diversos + 58 de
+     Lista de Casamento + 135 de Fiscal Saída + 93 de Fiscal Entrada/EDI) — não só compilam.
      Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões anteriores deste
      projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
@@ -1914,6 +1914,23 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      reserva pela API — não um caso raro, o caminho principal do endpoint. Corrigido com o mesmo
      padrão: novo método `ReservaEstoqueService#liberarPorId` (`@Transactional`,
      busca+liberação na mesma transação), controller só chama ele.
+   - **Terceira leva de round-trip** (`EntityPersistenceRoundTripLote3IT`, 11 casos) — mais 11
+     entidades (`Cidade`, `OperadoraCelular`, `ObjetoPostal`, `ControleIcmsSt`,
+     `ItemListaCasamento`, `RegistroStatusAf`, `PlanoCelular`, `TabelaPrecoItem`, `OrdemColeta`,
+     `SaldoPontosVendedor`, `LiberacaoTac`) em 11 módulos/submódulos ainda sem round-trip — chave
+     natural não gerada em duas variantes, `@EmbeddedId` de 2 campos (distinto do de 4 campos já
+     coberto na leva 2), FK obrigatória em cascata de dois níveis (`ItemListaCasamento` →
+     `ListaCasamento`; `OrdemColeta` → `Troca` → `Empresa`). Passou de primeira.
+   - **Auditoria dedicada dos 47 controllers, delegada a agentes em paralelo**: usando o padrão de
+     bug confirmado em `PessoaController`/`ReservaController` (entidade buscada fora de transação,
+     depois mutada/dereferenciada numa chamada de serviço sem `@Transactional`+`save` cobrindo as
+     duas etapas) como critério, uma varredura de todos os 47 controllers encontrou pelo menos mais
+     um caso do mesmo padrão: **`OcorrenciaArquivoFreteController.contarPorNf`** — carrega
+     `OcorrenciaArquivoFrete` via `findByNumeroNfIn` (desanexada, sem `@Transactional` no pacote
+     `diversos/edifrete`) e depois acessa `ocorrencia.getArquivo()`, uma associação
+     `@ManyToOne(fetch = LAZY)`, no caminho normal (não só em borda) — deve lançar
+     `LazyInitializationException` na prática toda vez que é chamado. Ainda não corrigido nem tem
+     teste de regressão nesta leva — ver Próximos Passos.
 3. **Confirmação independente**: um `target/surefire-reports/` de uma execução real de `mvn test`
    (feita fora desta sessão, provavelmente pelo usuário num ambiente com Maven) foi encontrado no
    projeto, cobrindo os 24 testes originais de Cadastros — **0 falhas**, batendo exatamente com a
