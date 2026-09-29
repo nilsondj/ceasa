@@ -1790,7 +1790,7 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 896 testes unitários passam de verdade** (31 de Cadastros + 20 de Estoque + 63 de
+   - **Os 954 testes unitários passam de verdade** (89 de Cadastros + 20 de Estoque + 63 de
      Trocas e Devoluções + 61 de Catálogo de Produtos + 40 de Vendas/PDV/Comissões + 47 de
      Financeiro + 163 de Preços/Frete/Parâmetros + 179 de Integrações Externas/RH/Diversos + 55 de
      Lista de Casamento + 134 de Fiscal Saída + 92 de Fiscal Entrada/EDI) — não só compilam.
@@ -1856,6 +1856,19 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      `@ComponentScan` do projeto está em `GanCadastrosApplication`, fora do pacote de cada
      repositório — `@DataJpaTest` tentava instanciar a configuração de Spring Security completa e
      quebrava por falta de `AuthenticationConfiguration`).
+   - **Primeira cobertura da cadeia de filtros do Spring Security** (`SecurityConfigIT`,
+     `@SpringBootTest` + `@AutoConfigureMockMvc`, 58 casos) — 47 controllers e nenhum teste
+     exercitava `SecurityConfig` de verdade antes disso (só os testes de unidade dos serviços, que
+     nunca passam pelo `SecurityFilterChain`). Gera um JWT real por papel (via `JwtService`,
+     persistindo um `Usuario` de teste por grupo) e bate em uma rota representativa de cada uma das
+     ~24 regras de `requestMatchers(...)`, na mesma ordem em que aparecem no arquivo — não valida o
+     corpo/sucesso de negócio de cada endpoint (isso é o item de `@WebMvcTest` por controller ainda
+     pendente em "Próximos passos"), só que a regra de papel/autenticação certa está em vigor.
+     Achou um bug real: sem `AuthenticationEntryPoint` explícito, o Spring Security usa o padrão
+     implícito (`Http403ForbiddenEntryPoint`) e uma requisição **sem token nenhum** também virava
+     403, igual a "autenticado mas sem papel" — misturando os dois casos que a API precisa
+     distinguir (401 vs. 403). Corrigido em `SecurityConfig` com
+     `exceptionHandling().authenticationEntryPoint(new HttpStatusEntryPoint(UNAUTHORIZED))`.
 3. **Confirmação independente**: um `target/surefire-reports/` de uma execução real de `mvn test`
    (feita fora desta sessão, provavelmente pelo usuário num ambiente com Maven) foi encontrado no
    projeto, cobrindo os 24 testes originais de Cadastros — **0 falhas**, batendo exatamente com a
@@ -1888,11 +1901,14 @@ desenvolvimento/CI.)
 1. Resolver as 81 decisões de design listadas acima com o time de negócio.
 2. Expandir a cobertura de integração além de `GanCadastrosApplicationIT` (contexto completo +
    Flyway + mapeamento JPA), `EntityPersistenceRoundTripIT` (persiste/relê 9 entidades reais de
-   8 módulos distantes) e os 7 testes de repositório com query customizada já cobertos (ver "Como
-   rodar", item 2) — juntos, pegaram os dois bugs estruturais descritos em "Como rodar". Ainda
-   faltam: round-trip para a grande maioria das dezenas de entidades do projeto (só 9 têm hoje) e
-   testes dos endpoints REST já expostos (`@WebMvcTest` ou equivalente); as queries customizadas em
-   si (os 7 repositórios com `@Query`/`@Lock`) já estão cobertas.
+   8 módulos distantes), os 7 testes de repositório com query customizada e `SecurityConfigIT`
+   (matriz de autorização completa, 58 casos — ver "Como rodar", item 2) — juntos, pegaram os dois
+   bugs estruturais e o bug de 401/403 descritos em "Como rodar". Ainda faltam: round-trip para a
+   grande maioria das dezenas de entidades do projeto (só 9 têm hoje) e testes de
+   corpo/comportamento de negócio dos endpoints REST em si (`@WebMvcTest`/`MockMvc` por
+   controller — `SecurityConfigIT` cobre só a camada de autorização, não valida request/response de
+   nenhum controller); as queries customizadas dos repositórios e a matriz de papéis já estão
+   cobertas.
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
    (`gan-web`?), já que o projeto cresceu além do módulo Cadastros — adiado para não causar
    churn desnecessário enquanto o projeto ainda está em fase de prova de conceito.
