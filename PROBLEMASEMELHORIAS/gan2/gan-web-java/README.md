@@ -1790,9 +1790,9 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 1069 testes unitários passam de verdade** (105 de Cadastros + 30 de Estoque + 73 de
+   - **Os 1071 testes unitários passam de verdade** (105 de Cadastros + 30 de Estoque + 73 de
      Trocas e Devoluções + 61 de Catálogo de Produtos + 41 de Vendas/PDV/Comissões + 54 de
-     Financeiro + 166 de Preços/Frete/Parâmetros + 211 de Integrações Externas/RH/Diversos + 71 de
+     Financeiro + 166 de Preços/Frete/Parâmetros + 213 de Integrações Externas/RH/Diversos + 71 de
      Lista de Casamento + 135 de Fiscal Saída + 111 de Fiscal Entrada/EDI) — não só compilam.
      Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões anteriores deste
      projeto, na ausência de `mvn`).
@@ -2022,6 +2022,11 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      controller entraria na mesma transação física do teste e uma releitura veria o estado mutado
      em memória mesmo sem rollback físico ainda ter ocorrido, mascarando o teste (mesma classe de
      armadilha documentada acima). `Fabricante`/`ObjetoPostal` não têm nenhuma associação.
+   - **Ampliação do mesmo arquivo para `OperadoraCelularController`** (2 casos) — cálculo de
+     markdown de comissão pós-pago a partir da margem cadastrada, e erro quando a operadora não
+     está cadastrada. `OperadoraCelular` também não tem nenhuma associação; a própria classe de
+     serviço já documenta a consolidação deliberada de um cálculo que o legado duplicava em 5
+     pontos independentes de `lib_m1.prg`.
    - **`CrmControllerIT`** (13 casos) — cobre `CampanhaGarantiaController` (elegibilidade de
      registro por status+tipo de documento, busca por certificado, expiração automática de
      vigência com persistência real) e `FiltroExtracaoController`. Os 6 casos de
@@ -2069,7 +2074,7 @@ desenvolvimento/CI.)
    casos) e os testes de comportamento de controller (`CadastrosControllerIT`,
    `EstoqueControllerIT`, `NormaInternaControllerIT`, `TrocaControllerIT`,
    `TrocaControllerBehaviorIT`, `FinanceiroControllerIT`, `ListaCasamentoControllerIT`,
-   `FiscalEntradaControllerIT`, `DiversosControllerIT`, `CrmControllerIT` — 94 casos, 21 de 47
+   `FiscalEntradaControllerIT`, `DiversosControllerIT`, `CrmControllerIT` — 96 casos, 22 de 47
    controllers cobertos; ver "Como rodar", item 2) — juntas, pegaram os dois
    bugs estruturais, o bug de 401/403, e **7 bugs reais** (6 de mutação/leitura sem transação —
    bloqueio de cliente não persistido, liberação de reserva de estoque, aprovação de normativo
@@ -2081,7 +2086,7 @@ desenvolvimento/CI.)
    ID-only-proxy-access), 21 limpos, 20 sem risco — não há mais nenhum caso conhecido desse
    padrão específico pendente. Ainda falta: round-trip para o restante das dezenas de entidades do
    projeto (29 de ~64 cobertas hoje) e testes de **comportamento de negócio** (corpo/resposta,
-   regras de validação, casos de sucesso e erro específicos de cada domínio) para os outros 26
+   regras de validação, casos de sucesso e erro específicos de cada domínio) para os outros 25
    controllers ainda sem nenhum teste de `MockMvc`; as queries customizadas dos repositórios, a
    matriz de papéis, e a
    varredura de bugs de transação/entidade-desanexada em controllers já estão cobertas.

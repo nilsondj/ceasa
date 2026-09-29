@@ -10,6 +10,8 @@ import br.com.fastshop.gan.cadastros.GanCadastrosApplication;
 import br.com.fastshop.gan.cadastros.domain.Usuario;
 import br.com.fastshop.gan.cadastros.repository.UsuarioRepository;
 import br.com.fastshop.gan.cadastros.security.JwtService;
+import br.com.fastshop.gan.diversos.celular.domain.OperadoraCelular;
+import br.com.fastshop.gan.diversos.celular.repository.OperadoraCelularRepository;
 import br.com.fastshop.gan.diversos.correio.domain.ObjetoPostal;
 import br.com.fastshop.gan.diversos.correio.repository.ObjetoPostalRepository;
 import br.com.fastshop.gan.diversos.fabricante.domain.Fabricante;
@@ -26,10 +28,11 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Testes de comportamento de negócio para {@code FabricanteController} e
- * {@code ObjetoPostalController} — nenhuma das duas entidades ({@code Fabricante}/
- * {@code ObjetoPostal}) tem qualquer associação, só colunas escalares, então não há risco do
- * padrão de bug de entidade desanexada; a maioria dos casos foca em regra de negócio, sem
+ * Testes de comportamento de negócio para {@code FabricanteController},
+ * {@code ObjetoPostalController} e {@code OperadoraCelularController} — nenhuma das entidades
+ * ({@code Fabricante}/{@code ObjetoPostal}/{@code OperadoraCelular}) tem qualquer associação, só
+ * colunas escalares, então não há risco do padrão de bug de entidade desanexada; a maioria dos
+ * casos foca em regra de negócio, sem
  * {@code TestTransaction}. A exceção é
  * {@code reservarRomaneioSemObjetoDisponivelRetorna422ENaoReservaNadaDoRomaneio}, que precisa de
  * {@code TestTransaction} para verificar a atomicidade real de {@code ReservaObjetoPostalService}
@@ -57,6 +60,9 @@ class DiversosControllerIT {
 
     @Autowired
     private ObjetoPostalRepository objetoPostalRepository;
+
+    @Autowired
+    private OperadoraCelularRepository operadoraCelularRepository;
 
     @Autowired
     private JwtService jwtService;
@@ -282,6 +288,30 @@ class DiversosControllerIT {
         String token = token("DIV09");
 
         mockMvc.perform(post("/api/diversos/objetos-postais/999999/cancelar")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnprocessableEntity());
+    }
+
+    // ---- OperadoraCelularController ----
+
+    @Test
+    void markdownPosPagoDeOperadoraCadastradaDivideMargemPorCem() throws Exception {
+        String token = token("DIV10");
+        operadoraCelularRepository.saveAndFlush(
+                new OperadoraCelular("VIVO", new java.math.BigDecimal("12.50")));
+
+        String resposta = mockMvc.perform(get("/api/diversos/operadoras-celular/VIVO/markdown-pos-pago")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(new java.math.BigDecimal(resposta)).isEqualByComparingTo("0.1250");
+    }
+
+    @Test
+    void markdownPosPagoDeOperadoraNaoCadastradaRetorna422() throws Exception {
+        String token = token("DIV11");
+
+        mockMvc.perform(get("/api/diversos/operadoras-celular/ZZZZ/markdown-pos-pago")
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isUnprocessableEntity());
     }
