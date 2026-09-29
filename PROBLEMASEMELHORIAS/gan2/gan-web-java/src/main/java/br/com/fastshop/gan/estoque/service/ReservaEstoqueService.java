@@ -76,6 +76,25 @@ public class ReservaEstoqueService {
         reservaRepository.save(reserva);
     }
 
+    /**
+     * Busca a reserva e libera na mesma transação — {@code reserva.getEstoque()} dentro de
+     * {@link #liberar} é uma associação {@code @ManyToOne(fetch = LAZY)}; se a busca (via
+     * {@code findById}) rodar numa transação separada da liberação (como acontecia em
+     * {@code ReservaController.liberar} antes desta correção — cada uma delas por si só é
+     * transacional, mas nada as amarrava numa única transação), a entidade retornada já está
+     * desanexada quando {@code liberar} tenta acessar o proxy, e o Hibernate lança
+     * {@code LazyInitializationException} — bug real confirmado por um teste que quebra
+     * deliberadamente a transação do teste em duas, para reproduzir o comportamento de produção
+     * (ver {@code EstoqueControllerIT}). Buscar e liberar aqui, na mesma transação, resolve.
+     */
+    @Transactional
+    public ReservaEstoque liberarPorId(Long id) {
+        ReservaEstoque reserva = reservaRepository.findById(id)
+                .orElseThrow(() -> new RegraNegocioException("Reserva não encontrada: " + id));
+        liberar(reserva);
+        return reserva;
+    }
+
     /** Libera em lote todas as reservas expiradas ainda não liberadas — candidato a rodar
      *  periodicamente (ex.: {@code @Scheduled}), não acionado automaticamente nesta versão. */
     @Transactional

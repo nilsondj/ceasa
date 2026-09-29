@@ -26,6 +26,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.transaction.TestTransaction;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -214,7 +215,15 @@ class CadastrosControllerIT {
      * {@link Pessoa} retornada por {@code buscarPorCodigo} (não-{@code @Transactional}, portanto
      * já desanexada) sem nenhum {@code save} explícito — a API respondia 200 com o corpo "certo",
      * mas nada era gravado. Corrigido movendo a transação para {@code PessoaService.bloquear}.
-     * Este teste relê via repositório numa chamada HTTP separada, não confia na resposta.
+     *
+     * <p><b>Cuidado metodológico</b>: com a classe de teste inteira sob {@code @Transactional}, o
+     * método HTTP e a releitura via repositório participariam da mesma transação física já aberta
+     * pelo teste (propagação {@code REQUIRED} entra na transação ambiente) — a entidade nunca
+     * ficaria de fato desanexada, e o dirty-checking do Hibernate mascararia o bug mesmo sem o
+     * {@code save} explícito no código de produção (confirmado empiricamente: este teste passava
+     * contra o código antigo, sem a correção). Por isso este teste encerra a transação de teste
+     * antes da chamada HTTP ({@link TestTransaction#end()}) e abre uma nova só para a releitura —
+     * assim a chamada HTTP roda em transações genuinamente separadas, igual em produção.
      */
     @Test
     void bloquearPersisteOBloqueioDeVerdade() throws Exception {
@@ -225,23 +234,36 @@ class CadastrosControllerIT {
         pessoa.setTipoPessoa(TipoPessoa.FISICA);
         pessoa.setDataCadastro(LocalDate.now());
         pessoaRepository.saveAndFlush(pessoa);
-
         String token = criarUsuarioEObterToken("GER01", "GERENTE", "SenhaValida@1");
 
-        mockMvc.perform(post("/api/pessoas/CLIIT005/bloquear")
-                        .header("Authorization", "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"motivo":"Suspeita de fraude"}
-                                """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.statusCadastro").value("BLOQUEADO_MANUAL"));
+        TestTransaction.flagForCommit();
+        TestTransaction.end();
+        try {
+            mockMvc.perform(post("/api/pessoas/CLIIT005/bloquear")
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"motivo":"Suspeita de fraude"}
+                                    """))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.statusCadastro").value("BLOQUEADO_MANUAL"));
 
-        Pessoa relida = pessoaRepository.findById("CLIIT005").orElseThrow();
-        assertThat(relida.getStatusCadastro()).isEqualTo(StatusCadastro.BLOQUEADO_MANUAL);
-        assertThat(relida.getMotivoBloqueio()).contains("Suspeita de fraude");
+            TestTransaction.start();
+            Pessoa relida = pessoaRepository.findById("CLIIT005").orElseThrow();
+            assertThat(relida.getStatusCadastro()).isEqualTo(StatusCadastro.BLOQUEADO_MANUAL);
+            assertThat(relida.getMotivoBloqueio()).contains("Suspeita de fraude");
+        } finally {
+            if (!TestTransaction.isActive()) {
+                TestTransaction.start();
+            }
+            pessoaRepository.deleteById("CLIIT005");
+            usuarioRepository.deleteById("GER01");
+            TestTransaction.flagForCommit();
+            TestTransaction.end();
+        }
     }
 
+    /** Mesmo cuidado metodológico de {@link #bloquearPersisteOBloqueioDeVerdade()}. */
     @Test
     void desbloquearPersisteDeVerdadeEVoltaParaAtivo() throws Exception {
         Pessoa pessoa = new Pessoa();
@@ -253,17 +275,29 @@ class CadastrosControllerIT {
         pessoa.setStatusCadastro(StatusCadastro.BLOQUEADO_MANUAL);
         pessoa.setMotivoBloqueio("Bloqueio anterior");
         pessoaRepository.saveAndFlush(pessoa);
-
         String token = criarUsuarioEObterToken("GER02", "GERENTE", "SenhaValida@1");
 
-        mockMvc.perform(post("/api/pessoas/CLIIT006/desbloquear")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.statusCadastro").value("ATIVO"));
+        TestTransaction.flagForCommit();
+        TestTransaction.end();
+        try {
+            mockMvc.perform(post("/api/pessoas/CLIIT006/desbloquear")
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.statusCadastro").value("ATIVO"));
 
-        Pessoa relida = pessoaRepository.findById("CLIIT006").orElseThrow();
-        assertThat(relida.getStatusCadastro()).isEqualTo(StatusCadastro.ATIVO);
-        assertThat(relida.getMotivoBloqueio()).isNull();
+            TestTransaction.start();
+            Pessoa relida = pessoaRepository.findById("CLIIT006").orElseThrow();
+            assertThat(relida.getStatusCadastro()).isEqualTo(StatusCadastro.ATIVO);
+            assertThat(relida.getMotivoBloqueio()).isNull();
+        } finally {
+            if (!TestTransaction.isActive()) {
+                TestTransaction.start();
+            }
+            pessoaRepository.deleteById("CLIIT006");
+            usuarioRepository.deleteById("GER02");
+            TestTransaction.flagForCommit();
+            TestTransaction.end();
+        }
     }
 
     @Test

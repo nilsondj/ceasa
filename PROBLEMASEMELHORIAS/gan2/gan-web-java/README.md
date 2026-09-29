@@ -1790,7 +1790,7 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 978 testes unitários passam de verdade** (104 de Cadastros + 20 de Estoque + 63 de
+   - **Os 987 testes unitários passam de verdade** (104 de Cadastros + 29 de Estoque + 63 de
      Trocas e Devoluções + 61 de Catálogo de Produtos + 41 de Vendas/PDV/Comissões + 48 de
      Financeiro + 164 de Preços/Frete/Parâmetros + 183 de Integrações Externas/RH/Diversos + 56 de
      Lista de Casamento + 135 de Fiscal Saída + 92 de Fiscal Entrada/EDI) — não só compilam.
@@ -1891,6 +1891,29 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      no banco. Corrigido movendo a transação para dois novos métodos `@Transactional` em
      `PessoaService` (`bloquear`/`desbloquear`, busca+mutação+`save` na mesma transação), com o
      controller agora só orquestrando a chamada.
+   - **Correção de metodologia nos dois testes de regressão acima**: a primeira versão desses dois
+     testes rodava sob o `@Transactional` da própria classe de teste — como a propagação padrão é
+     `REQUIRED`, a chamada HTTP e a releitura via repositório entravam na mesma transação física já
+     aberta pelo teste, então a entidade nunca ficava de fato desanexada e o dirty-checking do
+     Hibernate mascarava a ausência do `save` explícito. Confirmado empiricamente revertendo a
+     correção acima e rodando os testes de novo: **os dois continuavam passando** mesmo contra o
+     código com bug — provando que a primeira versão não testava nada. Corrigido fazendo os dois
+     testes encerrarem a transação de teste antes da chamada HTTP
+     (`TestTransaction.end()`/`.start()`) e reabrirem uma nova só para a releitura, reproduzindo de
+     verdade a fronteira entre transações separadas que existe em produção — com isso, os dois
+     testes passaram a falhar contra o código com bug (confirmado) e voltaram a passar depois da
+     correção. Ver Javadoc de `bloquearPersisteOBloqueioDeVerdade` para o raciocínio completo.
+   - **Segunda leva de controller** (`EstoqueControllerIT`, 9 casos) — cobre `EstoqueController`,
+     `ProdutoController`, `ReservaController`, já usando a metodologia corrigida acima para o teste
+     de `liberar` reserva. Isso achou um segundo bug real, da mesma família do de
+     `PessoaController` mas com sintoma diferente: `ReservaController.liberar` buscava a
+     `ReservaEstoque` via `findById` (fora de transação, entidade desanexada) e chamava
+     `ReservaEstoqueService#liberar`, que acessa `reserva.getEstoque()` — uma associação
+     `@ManyToOne(fetch = LAZY)`. Como o proxy lazy fica preso à sessão original (já fechada), isso
+     lançava `LazyInitializationException` (HTTP 500) sempre que alguém tentasse liberar uma
+     reserva pela API — não um caso raro, o caminho principal do endpoint. Corrigido com o mesmo
+     padrão: novo método `ReservaEstoqueService#liberarPorId` (`@Transactional`,
+     busca+liberação na mesma transação), controller só chama ele.
 3. **Confirmação independente**: um `target/surefire-reports/` de uma execução real de `mvn test`
    (feita fora desta sessão, provavelmente pelo usuário num ambiente com Maven) foi encontrado no
    projeto, cobrindo os 24 testes originais de Cadastros — **0 falhas**, batendo exatamente com a
@@ -1925,15 +1948,20 @@ desenvolvimento/CI.)
    Flyway + mapeamento JPA), `EntityPersistenceRoundTripIT`/`EntityPersistenceRoundTripLote2IT`
    (persiste/relê 19 entidades reais de 16 módulos/submódulos distantes ao todo), os 7 testes de
    repositório com query customizada, `SecurityConfigIT` (matriz de autorização completa, 58
-   casos) e `CadastrosControllerIT` (14 casos, 4 dos 47 controllers — ver "Como rodar", item 2) —
-   juntas, pegaram os dois bugs estruturais, o bug de 401/403 e o bug de bloqueio/desbloqueio de
-   cliente não persistido descritos em "Como rodar". Ainda falta: round-trip para o restante das
-   dezenas de entidades do projeto (19 de ~64 cobertas hoje) e testes de comportamento dos outros
-   43 controllers ainda sem nenhum teste de `MockMvc` (só o módulo Cadastros tem hoje — o mesmo
-   padrão de "bater no endpoint e reler via repositório", não confiar só na resposta HTTP,
-   provavelmente vale a pena repetir nos módulos com mutação de estado mais arriscada: Trocas,
-   Financeiro, Estoque); as queries customizadas dos repositórios e a matriz de papéis já estão
-   cobertas.
+   casos), `CadastrosControllerIT` (14 casos, 4 controllers) e `EstoqueControllerIT` (9 casos, 3
+   controllers — 7 de 47 controllers cobertos ao todo; ver "Como rodar", item 2) — juntas, pegaram
+   os dois bugs estruturais, o bug de 401/403 e dois bugs de mutação-sem-persistir (bloqueio de
+   cliente, liberação de reserva de estoque) descritos em "Como rodar" — este último só apareceu
+   depois de corrigir uma falha na própria metodologia de teste (ver mesma seção: `@Transactional`
+   na classe de teste mascarava exatamente essa classe de bug; agora os testes que verificam
+   persistência entre transações separadas usam `TestTransaction.end()`/`.start()` para reproduzir
+   de verdade a fronteira de produção). Ainda falta: round-trip para o restante das dezenas de
+   entidades do projeto (19 de ~64 cobertas hoje) e testes de comportamento dos outros 40
+   controllers ainda sem nenhum teste de `MockMvc` (o mesmo padrão de "bater no endpoint, quebrar a
+   transação de teste, e reler via repositório numa transação nova" — não só "reler via
+   repositório" — provavelmente vale a pena repetir nos módulos com mutação de estado mais
+   arriscada: Trocas, Financeiro); as queries customizadas dos repositórios e a matriz de papéis já
+   estão cobertas.
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
    (`gan-web`?), já que o projeto cresceu além do módulo Cadastros — adiado para não causar
    churn desnecessário enquanto o projeto ainda está em fase de prova de conceito.
