@@ -52,9 +52,18 @@ public class LiberacaoCreditoService {
             throw new RegraNegocioException("Usuario sem alcada para liberacao na filial " + filialLiberacao);
         }
 
+        // O flush explícito depois do delete é necessário: sem ele, o Hibernate teria margem
+        // para ordenar o INSERT (abaixo) antes do DELETE dentro do mesmo flush (ordem padrão de
+        // ActionQueue é inserts antes de deletes), colidindo com a unique constraint
+        // (empresa+filial+numero_documento+serie) — bug real confirmado por
+        // LiberacaoCreditoServiceTest ao simular uma re-liberação de crédito já liberado antes,
+        // o caso de uso descrito no Javadoc deste método.
         repository.findByEmpresaAndFilialAndNumeroDocumentoAndSerie(
                         titulo.getEmpresa(), titulo.getFilial(), titulo.getNumeroDocumento(), titulo.getSerie())
-                .ifPresent(repository::delete);
+                .ifPresent(existente -> {
+                    repository.delete(existente);
+                    repository.flush();
+                });
 
         LiberacaoCredito liberacao = new LiberacaoCredito();
         liberacao.setEmpresa(titulo.getEmpresa());

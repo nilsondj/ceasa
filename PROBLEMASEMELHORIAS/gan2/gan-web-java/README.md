@@ -1790,8 +1790,8 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 1004 testes unitários passam de verdade** (105 de Cadastros + 30 de Estoque + 67 de
-     Trocas e Devoluções + 61 de Catálogo de Produtos + 41 de Vendas/PDV/Comissões + 48 de
+   - **Os 1010 testes unitários passam de verdade** (105 de Cadastros + 30 de Estoque + 67 de
+     Trocas e Devoluções + 61 de Catálogo de Produtos + 41 de Vendas/PDV/Comissões + 54 de
      Financeiro + 166 de Preços/Frete/Parâmetros + 189 de Integrações Externas/RH/Diversos + 58 de
      Lista de Casamento + 135 de Fiscal Saída + 93 de Fiscal Entrada/EDI) — não só compilam.
      Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões anteriores deste
@@ -1960,6 +1960,19 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
        investigado e descartado), 21 limpos (mutação sempre salva explicitamente, ou serviço já
        `@Transactional` com busca+mutação+`save` juntos), 20 sem risco (sem entidade cruzando a
        fronteira do controller, ou só criação/leitura pura).
+   - **Primeiro lote de testes de comportamento de negócio** (`FinanceiroControllerIT`, 6 casos) —
+     cobre `AlcadaCreditoController`/`TituloReceberController`, já confirmados limpos quanto ao
+     padrão de bug acima pela auditoria; o foco aqui é regra de negócio (cálculo de alçada,
+     elegibilidade de crédito, liberação). Achou um **sétimo bug real**, de natureza diferente dos
+     seis anteriores — não é entidade desanexada, é ordenação de flush do Hibernate:
+     `LiberacaoCreditoService#liberar` fazia `delete` da liberação anterior seguido de `save` da
+     nova, ambas com a mesma chave única (`empresa+filial+numero_documento+serie`), sem nenhum
+     flush explícito entre as duas — o Hibernate agrupa ações por tipo dentro do mesmo flush
+     (`ActionQueue`) e executa **inserts antes de deletes** por padrão, então o INSERT da nova
+     liberação colidia com a linha antiga ainda não apagada, lançando
+     `DataIntegrityViolationException` (unique constraint) toda vez que alguém re-liberava um
+     crédito já liberado antes — justamente o caso de uso central documentado no Javadoc do
+     método. Corrigido com um `repository.flush()` explícito logo depois do `delete`.
 3. **Confirmação independente**: um `target/surefire-reports/` de uma execução real de `mvn test`
    (feita fora desta sessão, provavelmente pelo usuário num ambiente com Maven) foi encontrado no
    projeto, cobrindo os 24 testes originais de Cadastros — **0 falhas**, batendo exatamente com a
@@ -1995,20 +2008,21 @@ desenvolvimento/CI.)
    (persiste/relê 29 entidades reais em módulos/submódulos distantes ao todo), os 7 testes de
    repositório com query customizada, `SecurityConfigIT` (matriz de autorização completa, 58
    casos) e os testes de comportamento de controller (`CadastrosControllerIT`,
-   `EstoqueControllerIT`, `NormaInternaControllerIT`, `TrocaControllerIT` — 29 casos, 10 de 47
-   controllers cobertos; ver "Como rodar", item 2) — juntas, pegaram os dois bugs estruturais, o
-   bug de 401/403, e **6 bugs reais de mutação/leitura-sem-transação** (bloqueio de cliente não
-   persistido, liberação de reserva de estoque, aprovação de normativo quebrando em qualquer
-   chamada, contagem de ocorrência EDI-frete, cancelamento de ordem de coleta, adicionar item/
-   capturar série numa ficha de troca) — todos descritos em "Como rodar". Uma auditoria dedicada
-   dos 47 controllers (6 agentes em paralelo) já varreu 100% deles contra esse padrão de bug
-   específico: 5 achados confirmados e corrigidos, 1 investigado e descartado (seguro por
+   `EstoqueControllerIT`, `NormaInternaControllerIT`, `TrocaControllerIT`, `FinanceiroControllerIT`
+   — 35 casos, 12 de 47 controllers cobertos; ver "Como rodar", item 2) — juntas, pegaram os dois
+   bugs estruturais, o bug de 401/403, e **7 bugs reais** (6 de mutação/leitura sem transação —
+   bloqueio de cliente não persistido, liberação de reserva de estoque, aprovação de normativo
+   quebrando em qualquer chamada, contagem de ocorrência EDI-frete, cancelamento de ordem de
+   coleta, adicionar item/capturar série numa ficha de troca — mais 1 de ordenação de flush do
+   Hibernate ao re-liberar um crédito) — todos descritos em "Como rodar". Uma auditoria dedicada
+   dos 47 controllers (6 agentes em paralelo) já varreu 100% deles contra o padrão de entidade
+   desanexada: 5 achados confirmados e corrigidos, 1 investigado e descartado (seguro por
    ID-only-proxy-access), 21 limpos, 20 sem risco — não há mais nenhum caso conhecido desse
    padrão específico pendente. Ainda falta: round-trip para o restante das dezenas de entidades do
    projeto (29 de ~64 cobertas hoje) e testes de **comportamento de negócio** (corpo/resposta,
-   regras de validação, casos de sucesso e erro específicos de cada domínio — não só "existe
-   entidade cruzando a fronteira do controller sem transação") para os outros 37 controllers ainda
-   sem nenhum teste de `MockMvc`; as queries customizadas dos repositórios, a matriz de papéis, e a
+   regras de validação, casos de sucesso e erro específicos de cada domínio) para os outros 35
+   controllers ainda sem nenhum teste de `MockMvc`; as queries customizadas dos repositórios, a
+   matriz de papéis, e a
    varredura de bugs de transação/entidade-desanexada em controllers já estão cobertas.
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
    (`gan-web`?), já que o projeto cresceu além do módulo Cadastros — adiado para não causar
