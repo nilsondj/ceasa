@@ -1790,9 +1790,9 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 1016 testes unitários passam de verdade** (105 de Cadastros + 30 de Estoque + 73 de
+   - **Os 1029 testes unitários passam de verdade** (105 de Cadastros + 30 de Estoque + 73 de
      Trocas e Devoluções + 61 de Catálogo de Produtos + 41 de Vendas/PDV/Comissões + 54 de
-     Financeiro + 166 de Preços/Frete/Parâmetros + 189 de Integrações Externas/RH/Diversos + 58 de
+     Financeiro + 166 de Preços/Frete/Parâmetros + 189 de Integrações Externas/RH/Diversos + 71 de
      Lista de Casamento + 135 de Fiscal Saída + 93 de Fiscal Entrada/EDI) — não só compilam.
      Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões anteriores deste
      projeto, na ausência de `mvn`).
@@ -1977,6 +1977,17 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      casos) — abertura de ficha, aprovação automática de devolução no ato da entrega, aprovação
      por alçada (gerente dentro/fora da janela de dias, dupla aprovação), finalização. Módulo já
      confirmado limpo quanto ao padrão de entidade desanexada pela auditoria; passou de primeira.
+   - **Terceiro lote de testes de comportamento de negócio** (`ListaCasamentoControllerIT`, 13
+     casos) — cobre `ListaCasamentoController` (validação de cadastro: CPFs iguais, noivo/noiva já
+     com lista em aberto, data fora do limite de dias, cálculo de `BDTENCERRA`) e
+     `ItemListaCasamentoController` (validar AF de item livre/já retirado, efetivar AF com
+     persistência real, bloqueio de produto fora de linha sem pack com mensagem específica,
+     cancelamento de AF pelos noivos, validação de devolução com filial desativada/NF não
+     aprovada). Módulo confirmado limpo quanto ao padrão de entidade desanexada: a única leitura da
+     associação lazy `ItemListaCasamento#lista` em todo o módulo é em
+     `RegistroStatusAfController`, e só via `.getId()` (seguro pela otimização de proxy do
+     Hibernate) — `AutorizacaoFaturamentoService`/`EfetivacaoAfService` nunca a tocam. Passou de
+     primeira, sem `TestTransaction`.
 3. **Confirmação independente**: um `target/surefire-reports/` de uma execução real de `mvn test`
    (feita fora desta sessão, provavelmente pelo usuário num ambiente com Maven) foi encontrado no
    projeto, cobrindo os 24 testes originais de Cadastros — **0 falhas**, batendo exatamente com a
@@ -2013,8 +2024,8 @@ desenvolvimento/CI.)
    repositório com query customizada, `SecurityConfigIT` (matriz de autorização completa, 58
    casos) e os testes de comportamento de controller (`CadastrosControllerIT`,
    `EstoqueControllerIT`, `NormaInternaControllerIT`, `TrocaControllerIT`,
-   `TrocaControllerBehaviorIT`, `FinanceiroControllerIT` — 41 casos, 12 de 47 controllers
-   cobertos; ver "Como rodar", item 2) — juntas, pegaram os dois
+   `TrocaControllerBehaviorIT`, `FinanceiroControllerIT`, `ListaCasamentoControllerIT` — 54 casos,
+   14 de 47 controllers cobertos; ver "Como rodar", item 2) — juntas, pegaram os dois
    bugs estruturais, o bug de 401/403, e **7 bugs reais** (6 de mutação/leitura sem transação —
    bloqueio de cliente não persistido, liberação de reserva de estoque, aprovação de normativo
    quebrando em qualquer chamada, contagem de ocorrência EDI-frete, cancelamento de ordem de
@@ -2025,7 +2036,7 @@ desenvolvimento/CI.)
    ID-only-proxy-access), 21 limpos, 20 sem risco — não há mais nenhum caso conhecido desse
    padrão específico pendente. Ainda falta: round-trip para o restante das dezenas de entidades do
    projeto (29 de ~64 cobertas hoje) e testes de **comportamento de negócio** (corpo/resposta,
-   regras de validação, casos de sucesso e erro específicos de cada domínio) para os outros 35
+   regras de validação, casos de sucesso e erro específicos de cada domínio) para os outros 33
    controllers ainda sem nenhum teste de `MockMvc`; as queries customizadas dos repositórios, a
    matriz de papéis, e a
    varredura de bugs de transação/entidade-desanexada em controllers já estão cobertas.
