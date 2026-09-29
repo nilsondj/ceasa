@@ -1790,8 +1790,8 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 1106 testes unitários passam de verdade** (105 de Cadastros + 30 de Estoque + 73 de
-     Trocas e Devoluções + 80 de Catálogo de Produtos + 41 de Vendas/PDV/Comissões + 54 de
+   - **Os 1120 testes unitários passam de verdade** (105 de Cadastros + 30 de Estoque + 73 de
+     Trocas e Devoluções + 80 de Catálogo de Produtos + 55 de Vendas/PDV/Comissões + 54 de
      Financeiro + 166 de Preços/Frete/Parâmetros + 229 de Integrações Externas/RH/Diversos + 71 de
      Lista de Casamento + 135 de Fiscal Saída + 111 de Fiscal Entrada/EDI) — não só compilam.
      Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões anteriores deste
@@ -2066,6 +2066,20 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      (`AcessoTacService`, `ConsistenciaPontoService`, `SujeitoTacService`,
      `ImportacaoMarcacaoService`, `LiberacaoHeService`, `ExpurgoMarcacaoService`) já tem teste
      unitário dedicado. Nenhuma entidade do módulo RH tem associação.
+   - **`ComissoesControllerIT`** (14 casos) — fecha o módulo Vendas/PDV/Comissões, cobrindo
+     `ComisProdController` (cascata `ComisProd()` já tem teste unitário dedicado com régua
+     mockada, `ComisProdServiceTest`, então aqui só 3 casos de integração HTTP real: regra M1 sem
+     nenhuma régua, uma regra dependente de régua com dado em banco de verdade, e propagação do
+     fail-fast de régua ausente como 422), `ComissaoMistaController` (cálculo do ciclo de apuração
+     antes/depois do dia 24, percentual por categoria com/sem vigência cadastrada, acréscimo por
+     teto de faturamento excedido/dentro do limite) e `ReguaController` (consulta com/sem régua
+     cadastrada, `PUT` substituindo todos os valores anteriores, lista vazia rejeitada por bean
+     validation antes mesmo de chegar ao serviço, e a matriz de papel — só gerente pode gravar).
+     Achado de metodologia documentado no próprio arquivo de teste: `ReguaService` mantém um cache
+     em memória (`ConcurrentHashMap`, sem TTL por padrão) num bean singleton que sobrevive ao
+     rollback de `@Transactional` de cada teste e é compartilhado por toda a execução da JVM — os
+     testes usam chaves de régua exclusivas e nunca reaproveitadas com valores diferentes, para não
+     ficar refém de estado deixado por outro teste.
 3. **Confirmação independente**: um `target/surefire-reports/` de uma execução real de `mvn test`
    (feita fora desta sessão, provavelmente pelo usuário num ambiente com Maven) foi encontrado no
    projeto, cobrindo os 24 testes originais de Cadastros — **0 falhas**, batendo exatamente com a
@@ -2104,8 +2118,8 @@ desenvolvimento/CI.)
    `EstoqueControllerIT`, `NormaInternaControllerIT`, `TrocaControllerIT`,
    `TrocaControllerBehaviorIT`, `FinanceiroControllerIT`, `ListaCasamentoControllerIT`,
    `FiscalEntradaControllerIT`, `DiversosControllerIT`, `CrmControllerIT`, `CatalogoControllerIT`,
-   `PontosVendedorControllerIT`, `PontoTacControllerIT` — 131 casos, 27 de 47 controllers
-   cobertos; ver "Como rodar", item 2) — juntas, pegaram os dois
+   `PontosVendedorControllerIT`, `PontoTacControllerIT`, `ComissoesControllerIT` — 145 casos, 30
+   de 47 controllers cobertos; ver "Como rodar", item 2) — juntas, pegaram os dois
    bugs estruturais, o bug de 401/403, e **7 bugs reais** (6 de mutação/leitura sem transação —
    bloqueio de cliente não persistido, liberação de reserva de estoque, aprovação de normativo
    quebrando em qualquer chamada, contagem de ocorrência EDI-frete, cancelamento de ordem de
@@ -2116,7 +2130,7 @@ desenvolvimento/CI.)
    ID-only-proxy-access), 21 limpos, 20 sem risco — não há mais nenhum caso conhecido desse
    padrão específico pendente. Ainda falta: round-trip para o restante das dezenas de entidades do
    projeto (29 de ~64 cobertas hoje) e testes de **comportamento de negócio** (corpo/resposta,
-   regras de validação, casos de sucesso e erro específicos de cada domínio) para os outros 20
+   regras de validação, casos de sucesso e erro específicos de cada domínio) para os outros 17
    controllers ainda sem nenhum teste de `MockMvc`; as queries customizadas dos repositórios, a
    matriz de papéis, e a
    varredura de bugs de transação/entidade-desanexada em controllers já estão cobertas.
