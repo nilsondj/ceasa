@@ -40,6 +40,18 @@ import org.springframework.transaction.annotation.Transactional;
  * `LazyInitializationException`, é uma otimização conhecida do Hibernate). Este teste comprova
  * esse raciocínio empiricamente, forçando uma fronteira de transação real entre a leitura do item
  * e a chamada do controller, em vez de apenas confiar na análise estática.
+ *
+ * <p><b>Armadilha de limpeza com {@code TestTransaction}</b>: {@code TestTransaction.start()}
+ * sempre abre a transação com a disposição padrão (rollback), mesmo depois de um
+ * {@code flagForCommit()} anterior — sem chamar {@code flagForCommit()} de novo antes de encerrar,
+ * os {@code delete} do bloco {@code finally} eram desfeitos no rollback automático de fim de
+ * teste, deixando o registro inserido (comitado pelo {@code flagForCommit()} original) órfão no
+ * banco para o resto da suíte. Passou despercebido enquanto os testes rodavam isolados; só apareceu
+ * como falha em {@code pendentesRetornaApenasOsAindaNaoEnviados} (outro método desta mesma classe)
+ * ao rodar a suíte completa, quando o id auto-gerado do item de teste colidiu com um dos valores
+ * literais usados naquele outro teste. Corrigido replicando o padrão já usado em
+ * {@code TrocaControllerIT}/{@code CadastrosControllerIT}/{@code EstoqueControllerIT}: encerrar o
+ * bloco de limpeza com {@code TestTransaction.flagForCommit(); TestTransaction.end();}.
  */
 @SpringBootTest(classes = GanCadastrosApplication.class)
 @AutoConfigureMockMvc
@@ -124,6 +136,8 @@ class RegistroStatusAfControllerIT {
                     .filter(r -> r.getItemListaId().equals(itemId))
                     .forEach(registroStatusAfRepository::delete);
             itemRepository.findById(itemId).ifPresent(itemRepository::delete);
+            TestTransaction.flagForCommit();
+            TestTransaction.end();
         }
     }
 

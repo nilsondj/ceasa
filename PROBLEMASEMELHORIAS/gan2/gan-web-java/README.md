@@ -1790,10 +1790,10 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 1186 testes unitários passam de verdade** (105 de Cadastros + 30 de Estoque + 73 de
+   - **Os 1196 testes unitários passam de verdade** (105 de Cadastros + 30 de Estoque + 73 de
      Trocas e Devoluções + 80 de Catálogo de Produtos + 55 de Vendas/PDV/Comissões + 54 de
-     Financeiro + 194 de Preços/Frete/Parâmetros + 245 de Integrações Externas/RH/Diversos + 86 de
-     Lista de Casamento + 135 de Fiscal Saída + 118 de Fiscal Entrada/EDI) — não só compilam.
+     Financeiro + 194 de Preços/Frete/Parâmetros + 247 de Integrações Externas/RH/Diversos + 86 de
+     Lista de Casamento + 143 de Fiscal Saída + 118 de Fiscal Entrada/EDI) — não só compilam.
      Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões anteriores deste
      projeto, na ausência de `mvn`).
    - Bugs reais pegos por essa verificação e corrigidos antes do commit:
@@ -2149,6 +2149,30 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      `VARCHAR(6)`, e uma data de vencimento fixa que ficou no passado por causa da duração da
      sessão — ambos corrigidos antes de rodar pela primeira vez com sucesso. Nenhuma das entidades
      do módulo tem associação.
+   - **`OcorrenciaArquivoFreteControllerIT`** (2 casos) e **`FiscalSaidaControllerIT`** (8 casos) —
+     fecham os últimos 2 dos 47 controllers do projeto, alcançando **cobertura de comportamento em
+     100% dos controllers**. O primeiro serve de regressão do bug real já documentado em
+     `ContagemOcorrenciaService` (entidade desanexada, mesma família do de `ReservaController`), com
+     `TestTransaction` para forçar a fronteira de transação real entre a criação dos dados e a
+     chamada do controller. O segundo cobre `DecisaoCanalEmissaoService`/`IsContribuinteService` —
+     ambos já têm teste unitário dedicado com todas as combinações de regra, então o foco aqui é só
+     o wiring HTTP (autorização por papel, 400/422/403, serialização do enum `CanalEmissaoFiscal`);
+     não há entidade envolvida, é cálculo puro.
+   - **Bug de metodologia de teste encontrado ao rodar a suíte completa** (não no código de
+     produção): o teste de `RegistroStatusAfController` que usa `TestTransaction` (leva de Lista de
+     Casamento, `8c4b2cf`) fazia o `delete` de limpeza depois de um `TestTransaction.start()` sem
+     chamar `flagForCommit()` de novo — como `start()` sempre abre a transação com a disposição
+     padrão (rollback), o delete de limpeza era desfeito no rollback automático de fim de teste, e o
+     registro inserido (esse sim comitado, pelo `flagForCommit()` original) ficava órfão no banco
+     para o resto da suíte. Isolado, o teste sempre passava; rodando a suíte completa com os dois
+     controllers novos acima, a ordem de descoberta de classes mudou o suficiente para o id
+     auto-gerado do item de teste colidir com um valor literal usado por outro método da mesma
+     classe (`pendentesRetornaApenasOsAindaNaoEnviados`), causando uma falha visível. Corrigido
+     replicando o padrão já usado em `TrocaControllerIT`/`CadastrosControllerIT`/
+     `EstoqueControllerIT`/`DiversosControllerIT`/`NormaInternaControllerIT`: todo bloco de limpeza
+     com `TestTransaction` precisa terminar com `flagForCommit()` + `end()`, não só o `start()`
+     inicial. Aplicado também ao `OcorrenciaArquivoFreteControllerIT` novo acima, que tinha a mesma
+     lacuna. Suíte completa voltou a passar 100% depois da correção.
 3. **Confirmação independente**: um `target/surefire-reports/` de uma execução real de `mvn test`
    (feita fora desta sessão, provavelmente pelo usuário num ambiente com Maven) foi encontrado no
    projeto, cobrindo os 24 testes originais de Cadastros — **0 falhas**, batendo exatamente com a
@@ -2189,8 +2213,9 @@ desenvolvimento/CI.)
    `FiscalEntradaControllerIT`, `DiversosControllerIT`, `CrmControllerIT`, `CatalogoControllerIT`,
    `PontosVendedorControllerIT`, `PontoTacControllerIT`, `ComissoesControllerIT`,
    `AssistenciaTecnicaControllerIT`, `HomologacaoCodigoBarrasControllerIT`,
-   `RegistroStatusAfControllerIT`, `ParametrosControllerIT` — 211 casos, 45 de 47 controllers
-   cobertos; ver "Como rodar", item 2) — juntas, pegaram os dois bugs estruturais, o bug de
+   `RegistroStatusAfControllerIT`, `ParametrosControllerIT`, `OcorrenciaArquivoFreteControllerIT`,
+   `FiscalSaidaControllerIT` — 221 casos, **47 de 47 controllers cobertos**; ver "Como rodar", item
+   2) — juntas, pegaram os dois bugs estruturais, o bug de
    401/403, e **8 bugs reais** (6 de
    mutação/leitura sem transação — bloqueio de cliente não persistido, liberação de reserva de
    estoque, aprovação de normativo quebrando em qualquer chamada, contagem de ocorrência
@@ -2202,11 +2227,10 @@ desenvolvimento/CI.)
    desanexada: 5 achados confirmados e corrigidos, 1 investigado e descartado (seguro por
    ID-only-proxy-access), 21 limpos, 20 sem risco — não há mais nenhum caso conhecido desse
    padrão específico pendente (o 8º bug é de uma classe diferente, não de entidade desanexada — ver
-   item acima). Ainda falta: round-trip para o restante das dezenas de entidades do
-   projeto (29 de ~64 cobertas hoje) e testes de **comportamento de negócio** (corpo/resposta,
-   regras de validação, casos de sucesso e erro específicos de cada domínio) para os outros 2
-   controllers ainda sem nenhum teste de `MockMvc` (`FiscalSaidaController` e
-   `OcorrenciaArquivoFreteController`); as queries customizadas dos repositórios, a
+   item acima). **Os 47 controllers do projeto agora têm teste de comportamento de negócio**
+   (corpo/resposta, regras de validação, casos de sucesso e erro específicos de cada domínio) — não
+   sobra nenhum controller sem `MockMvc`. Ainda falta: round-trip para o restante das dezenas de
+   entidades do projeto (29 de ~64 cobertas hoje); as queries customizadas dos repositórios, a
    matriz de papéis, e a
    varredura de bugs de transação/entidade-desanexada em controllers já estão cobertas.
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
