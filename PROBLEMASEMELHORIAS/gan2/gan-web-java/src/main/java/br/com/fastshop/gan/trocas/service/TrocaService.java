@@ -161,4 +161,31 @@ public class TrocaService {
             throw new RegraNegocioException("Ficha informada já está efetivada!");
         }
     }
+
+    /**
+     * Busca e adiciona o item na mesma transação — {@link #adicionarItem} acessa
+     * {@code troca.getItens()}, uma associação {@code @OneToMany(mappedBy = "troca")} LAZY; se a
+     * busca da ficha rodar numa transação separada da adição do item (como acontecia em
+     * {@code TrocaController.adicionarItem} antes desta correção), a entidade chega desanexada e
+     * o Hibernate lança {@code LazyInitializationException} — bug real confirmado por auditoria
+     * dedicada, mesmo padrão já corrigido em {@code ReservaEstoqueService#liberarPorId}.
+     */
+    @Transactional
+    public TrocaItem adicionarItemPorId(Long trocaId, String codigoProduto, BigDecimal valorUnitario,
+                                         BigDecimal quantidade, BigDecimal quantidadeOriginalNf) {
+        return adicionarItem(buscarOuFalhar(trocaId), codigoProduto, valorUnitario, quantidade, quantidadeOriginalNf);
+    }
+
+    /** Mesmo cuidado de {@link #adicionarItemPorId} — {@link #capturarNumeroSerie} acessa
+     *  {@code troca.getNumerosSerie()}, também {@code @OneToMany} LAZY. */
+    @Transactional
+    public NumeroSerieTroca capturarNumeroSeriePorId(Long trocaId, String codigoProduto, String numeroSerie,
+                                                       String usuario) {
+        return capturarNumeroSerie(buscarOuFalhar(trocaId), codigoProduto, numeroSerie, usuario);
+    }
+
+    private Troca buscarOuFalhar(Long id) {
+        return trocaRepository.findById(id)
+                .orElseThrow(() -> new RegraNegocioException("Ficha de troca não encontrada: " + id));
+    }
 }

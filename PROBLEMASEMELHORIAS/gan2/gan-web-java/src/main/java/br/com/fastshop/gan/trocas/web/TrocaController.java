@@ -70,8 +70,7 @@ public class TrocaController {
     @PostMapping("/{id}/itens")
     @ResponseStatus(HttpStatus.CREATED)
     public ItemTrocaResponse adicionarItem(@PathVariable Long id, @Valid @RequestBody ItemTrocaRequest request) {
-        Troca troca = buscarOuFalhar(id);
-        TrocaItem item = trocaService.adicionarItem(troca, request.codigoProduto(), request.valorUnitario(),
+        TrocaItem item = trocaService.adicionarItemPorId(id, request.codigoProduto(), request.valorUnitario(),
                 request.quantidade(), request.quantidadeOriginalNf());
         return ItemTrocaResponse.de(item);
     }
@@ -80,9 +79,8 @@ public class TrocaController {
     @ResponseStatus(HttpStatus.CREATED)
     public void capturarNumeroSerie(@PathVariable Long id, @Valid @RequestBody NumeroSerieRequest request,
                                      Authentication authentication) {
-        Troca troca = buscarOuFalhar(id);
         String usuario = authentication != null ? authentication.getName() : "desconhecido";
-        trocaService.capturarNumeroSerie(troca, request.codigoProduto(), request.numeroSerie(), usuario);
+        trocaService.capturarNumeroSeriePorId(id, request.codigoProduto(), request.numeroSerie(), usuario);
     }
 
     @PostMapping("/{id}/avaliacao")

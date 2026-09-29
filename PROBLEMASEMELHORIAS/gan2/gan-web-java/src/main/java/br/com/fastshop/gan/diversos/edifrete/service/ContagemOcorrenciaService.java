@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Conta, para uma lista de NFs, quantos arquivos de ocorrência distintos (`CODARQ="00003"`) foram
@@ -36,6 +37,16 @@ public class ContagemOcorrenciaService {
         this.repository = repository;
     }
 
+    /**
+     * {@code @Transactional}: sem isso, {@code repository.findByNumeroNfIn} roda numa transação
+     * própria que fecha antes do método retornar (open-in-view=false) — a entidade vem desanexada
+     * e o acesso a {@code ocorrencia.getArquivo()} logo abaixo (associação
+     * {@code @ManyToOne(fetch = LAZY)}) lança {@code LazyInitializationException} no caminho
+     * normal, não só em borda. Bug real encontrado por auditoria dedicada (mesmo padrão já
+     * confirmado em {@code ReservaController.liberar}); corrigido mantendo busca e uso do lazy
+     * dentro da mesma transação.
+     */
+    @Transactional(readOnly = true)
     public Map<String, Long> contarPorNf(List<String> numerosNf, Set<String> filiaisHabilitadas) {
         List<OcorrenciaArquivoFrete> ocorrencias = repository.findByNumeroNfIn(numerosNf);
         Map<String, Set<String>> chavesPorNf = new HashMap<>();

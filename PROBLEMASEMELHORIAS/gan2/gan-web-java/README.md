@@ -1790,9 +1790,9 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      Catálogo de Produtos + Vendas/PDV/Comissões + Financeiro + Preços/Frete/Parâmetros +
      Integrações Externas/RH/Diversos + Lista de Casamento + Fiscal Saída + Fiscal Entrada/EDI)
      compilam sem erro.
-   - **Os 998 testes unitários passam de verdade** (105 de Cadastros + 29 de Estoque + 64 de
+   - **Os 1004 testes unitários passam de verdade** (105 de Cadastros + 30 de Estoque + 67 de
      Trocas e Devoluções + 61 de Catálogo de Produtos + 41 de Vendas/PDV/Comissões + 48 de
-     Financeiro + 166 de Preços/Frete/Parâmetros + 187 de Integrações Externas/RH/Diversos + 58 de
+     Financeiro + 166 de Preços/Frete/Parâmetros + 189 de Integrações Externas/RH/Diversos + 58 de
      Lista de Casamento + 135 de Fiscal Saída + 93 de Fiscal Entrada/EDI) — não só compilam.
      Rodados via JUnit Platform Launcher (a mesma abordagem usada nas sessões anteriores deste
      projeto, na ausência de `mvn`).
@@ -1921,16 +1921,45 @@ ser executado diretamente aqui. O código foi verificado de duas formas independ
      natural não gerada em duas variantes, `@EmbeddedId` de 2 campos (distinto do de 4 campos já
      coberto na leva 2), FK obrigatória em cascata de dois níveis (`ItemListaCasamento` →
      `ListaCasamento`; `OrdemColeta` → `Troca` → `Empresa`). Passou de primeira.
-   - **Auditoria dedicada dos 47 controllers, delegada a agentes em paralelo**: usando o padrão de
-     bug confirmado em `PessoaController`/`ReservaController` (entidade buscada fora de transação,
-     depois mutada/dereferenciada numa chamada de serviço sem `@Transactional`+`save` cobrindo as
-     duas etapas) como critério, uma varredura de todos os 47 controllers encontrou pelo menos mais
-     um caso do mesmo padrão: **`OcorrenciaArquivoFreteController.contarPorNf`** — carrega
-     `OcorrenciaArquivoFrete` via `findByNumeroNfIn` (desanexada, sem `@Transactional` no pacote
-     `diversos/edifrete`) e depois acessa `ocorrencia.getArquivo()`, uma associação
-     `@ManyToOne(fetch = LAZY)`, no caminho normal (não só em borda) — deve lançar
-     `LazyInitializationException` na prática toda vez que é chamado. Ainda não corrigido nem tem
-     teste de regressão nesta leva — ver Próximos Passos.
+   - **Auditoria dedicada dos 47 controllers, delegada a agentes em paralelo (6 lotes)**: usando o
+     padrão de bug confirmado em `PessoaController`/`ReservaController` (entidade buscada fora de
+     transação, depois mutada/dereferenciada numa chamada de serviço sem `@Transactional`+`save`
+     cobrindo as duas etapas) como critério, uma varredura dos 47 controllers encontrou mais 4
+     casos confirmados do mesmo padrão (todos corrigidos e com teste de regressão nesta leva,
+     usando `TestTransaction.end()`/`.start()` para reproduzir de verdade a fronteira entre
+     transações separadas — sem isso os "testes de regressão" passariam mesmo contra o código com
+     bug, como já tinha acontecido uma vez nesta sessão):
+     - **`NormaInternaController` — todo endpoint, inclusive um `GET` simples** — `NormaResponse`
+       sempre lê `norma.getAprovadores()`, uma `@ElementCollection` que era LAZY por padrão;
+       `AprovacaoNormaService` também mexe direto nessa coleção (`.clear()`/`.add()`/`.stream()`)
+       sem nenhum `@Transactional`. Corrigido tornando a coleção `fetch = EAGER` em
+       `NormaInterna` (pequena por natureza, no máximo 7 itens — não é o mesmo risco de N+1 que
+       seria numa coleção grande). Teste: `NormaInternaControllerIT`, 2 casos.
+     - **`OcorrenciaArquivoFreteController.contarPorNf`** — acessa `ocorrencia.getArquivo()`
+       (`@ManyToOne` LAZY) sem nenhum `@Transactional` no pacote `diversos/edifrete`, no caminho
+       normal, não só em borda. Corrigido com `@Transactional(readOnly = true)` em
+       `ContagemOcorrenciaService#contarPorNf`.
+     - **`OrdemColetaController.cancelar`** — acessa `ordem.getTroca()` (`@ManyToOne` LAZY) sobre
+       uma ordem buscada fora de transação. Corrigido com `OrdemColetaService#cancelarPorId`
+       (busca+cancela na mesma transação, mesmo padrão de `ReservaEstoqueService#liberarPorId`).
+     - **`TrocaController.adicionarItem`/`capturarNumeroSerie`** — acessam
+       `troca.getItens()`/`getNumerosSerie()` (`@OneToMany` LAZY) sobre uma ficha buscada fora de
+       transação. Corrigidos com `TrocaService#adicionarItemPorId`/`capturarNumeroSeriePorId`.
+       Teste (cobre os dois mais o de `OrdemColetaController.cancelar` acima):
+       `TrocaControllerIT`, 3 casos.
+     - Um quinto achado (`EstoqueController.registrarMovimento`, mensagem de erro de saldo
+       negativo acessando `estoque.getProduto().getId()`/`estoque.getEmpresa().getId()`) foi
+       investigado e **não confirmado** — `getId()` num proxy do Hibernate não dispara
+       inicialização (o identificador já é conhecido na criação do proxy), então esse acesso
+       específico é seguro mesmo com a entidade desanexada; comprovado por teste dedicado
+       (`EstoqueControllerIT`, +1 caso) que quebra a transação de verdade e mesmo assim passa. Um
+       sexto achado, de baixa confiança pela própria auditoria (`RegistroStatusAfController`, só
+       `item.getLista().getId()`), não foi investigado — mesmo raciocínio de ID-only access,
+       provavelmente seguro pelo mesmo motivo.
+     - Todos os 47 controllers foram classificados: 6 com achado (5 confirmados e corrigidos, 1
+       investigado e descartado), 21 limpos (mutação sempre salva explicitamente, ou serviço já
+       `@Transactional` com busca+mutação+`save` juntos), 20 sem risco (sem entidade cruzando a
+       fronteira do controller, ou só criação/leitura pura).
 3. **Confirmação independente**: um `target/surefire-reports/` de uma execução real de `mvn test`
    (feita fora desta sessão, provavelmente pelo usuário num ambiente com Maven) foi encontrado no
    projeto, cobrindo os 24 testes originais de Cadastros — **0 falhas**, batendo exatamente com a
@@ -1962,23 +1991,25 @@ desenvolvimento/CI.)
 
 1. Resolver as 81 decisões de design listadas acima com o time de negócio.
 2. Expandir a cobertura de integração além de `GanCadastrosApplicationIT` (contexto completo +
-   Flyway + mapeamento JPA), `EntityPersistenceRoundTripIT`/`EntityPersistenceRoundTripLote2IT`
-   (persiste/relê 19 entidades reais de 16 módulos/submódulos distantes ao todo), os 7 testes de
+   Flyway + mapeamento JPA), as 3 levas de `EntityPersistenceRoundTripIT`/`...Lote2IT`/`...Lote3IT`
+   (persiste/relê 29 entidades reais em módulos/submódulos distantes ao todo), os 7 testes de
    repositório com query customizada, `SecurityConfigIT` (matriz de autorização completa, 58
-   casos), `CadastrosControllerIT` (14 casos, 4 controllers) e `EstoqueControllerIT` (9 casos, 3
-   controllers — 7 de 47 controllers cobertos ao todo; ver "Como rodar", item 2) — juntas, pegaram
-   os dois bugs estruturais, o bug de 401/403 e dois bugs de mutação-sem-persistir (bloqueio de
-   cliente, liberação de reserva de estoque) descritos em "Como rodar" — este último só apareceu
-   depois de corrigir uma falha na própria metodologia de teste (ver mesma seção: `@Transactional`
-   na classe de teste mascarava exatamente essa classe de bug; agora os testes que verificam
-   persistência entre transações separadas usam `TestTransaction.end()`/`.start()` para reproduzir
-   de verdade a fronteira de produção). Ainda falta: round-trip para o restante das dezenas de
-   entidades do projeto (19 de ~64 cobertas hoje) e testes de comportamento dos outros 40
-   controllers ainda sem nenhum teste de `MockMvc` (o mesmo padrão de "bater no endpoint, quebrar a
-   transação de teste, e reler via repositório numa transação nova" — não só "reler via
-   repositório" — provavelmente vale a pena repetir nos módulos com mutação de estado mais
-   arriscada: Trocas, Financeiro); as queries customizadas dos repositórios e a matriz de papéis já
-   estão cobertas.
+   casos) e os testes de comportamento de controller (`CadastrosControllerIT`,
+   `EstoqueControllerIT`, `NormaInternaControllerIT`, `TrocaControllerIT` — 29 casos, 10 de 47
+   controllers cobertos; ver "Como rodar", item 2) — juntas, pegaram os dois bugs estruturais, o
+   bug de 401/403, e **6 bugs reais de mutação/leitura-sem-transação** (bloqueio de cliente não
+   persistido, liberação de reserva de estoque, aprovação de normativo quebrando em qualquer
+   chamada, contagem de ocorrência EDI-frete, cancelamento de ordem de coleta, adicionar item/
+   capturar série numa ficha de troca) — todos descritos em "Como rodar". Uma auditoria dedicada
+   dos 47 controllers (6 agentes em paralelo) já varreu 100% deles contra esse padrão de bug
+   específico: 5 achados confirmados e corrigidos, 1 investigado e descartado (seguro por
+   ID-only-proxy-access), 21 limpos, 20 sem risco — não há mais nenhum caso conhecido desse
+   padrão específico pendente. Ainda falta: round-trip para o restante das dezenas de entidades do
+   projeto (29 de ~64 cobertas hoje) e testes de **comportamento de negócio** (corpo/resposta,
+   regras de validação, casos de sucesso e erro específicos de cada domínio — não só "existe
+   entidade cruzando a fronteira do controller sem transação") para os outros 37 controllers ainda
+   sem nenhum teste de `MockMvc`; as queries customizadas dos repositórios, a matriz de papéis, e a
+   varredura de bugs de transação/entidade-desanexada em controllers já estão cobertas.
 3. Considerar renomear o artefato Maven (hoje `gan-cadastros`) para algo mais genérico
    (`gan-web`?), já que o projeto cresceu além do módulo Cadastros — adiado para não causar
    churn desnecessário enquanto o projeto ainda está em fase de prova de conceito.

@@ -103,4 +103,20 @@ public class OrdemColetaService {
         troca.setDataUltimaAlteracao(LocalDateTime.now());
         trocaRepository.save(troca);
     }
+
+    /**
+     * Busca e cancela na mesma transação — {@link #cancelar} acessa {@code ordem.getTroca()}, uma
+     * associação {@code @ManyToOne(fetch = LAZY)}; se a busca da ordem rodar numa transação
+     * separada do cancelamento (como acontecia em {@code OrdemColetaController.cancelar} antes
+     * desta correção), a entidade chega desanexada e o Hibernate lança
+     * {@code LazyInitializationException} — bug real confirmado por auditoria dedicada, mesmo
+     * padrão já corrigido em {@code ReservaEstoqueService#liberarPorId}.
+     */
+    @Transactional
+    public OrdemColeta cancelarPorId(Long ordemId, String usuario) {
+        OrdemColeta ordem = ordemColetaRepository.findById(ordemId)
+                .orElseThrow(() -> new RegraNegocioException("Ordem de coleta não encontrada: " + ordemId));
+        cancelar(ordem, usuario);
+        return ordem;
+    }
 }

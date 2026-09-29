@@ -3,7 +3,6 @@ package br.com.fastshop.gan.trocas.web;
 import br.com.fastshop.gan.cadastros.exception.RegraNegocioException;
 import br.com.fastshop.gan.trocas.domain.OrdemColeta;
 import br.com.fastshop.gan.trocas.domain.Troca;
-import br.com.fastshop.gan.trocas.repository.OrdemColetaRepository;
 import br.com.fastshop.gan.trocas.repository.TrocaRepository;
 import br.com.fastshop.gan.trocas.service.OrdemColetaService;
 import br.com.fastshop.gan.trocas.web.dto.OrdemColetaRequest;
@@ -28,13 +27,10 @@ public class OrdemColetaController {
 
     private final OrdemColetaService ordemColetaService;
     private final TrocaRepository trocaRepository;
-    private final OrdemColetaRepository ordemColetaRepository;
 
-    public OrdemColetaController(OrdemColetaService ordemColetaService, TrocaRepository trocaRepository,
-                                  OrdemColetaRepository ordemColetaRepository) {
+    public OrdemColetaController(OrdemColetaService ordemColetaService, TrocaRepository trocaRepository) {
         this.ordemColetaService = ordemColetaService;
         this.trocaRepository = trocaRepository;
-        this.ordemColetaRepository = ordemColetaRepository;
     }
 
     @PostMapping
@@ -50,10 +46,7 @@ public class OrdemColetaController {
     @PostMapping("/{ordemId}/cancelamento")
     public OrdemColetaResponse cancelar(@PathVariable Long trocaId, @PathVariable Long ordemId,
                                          Authentication authentication) {
-        OrdemColeta ordem = ordemColetaRepository.findById(ordemId)
-                .orElseThrow(() -> new RegraNegocioException("Ordem de coleta não encontrada: " + ordemId));
         String usuario = authentication != null ? authentication.getName() : "desconhecido";
-        ordemColetaService.cancelar(ordem, usuario);
-        return OrdemColetaResponse.de(ordem);
+        return OrdemColetaResponse.de(ordemColetaService.cancelarPorId(ordemId, usuario));
     }
 }

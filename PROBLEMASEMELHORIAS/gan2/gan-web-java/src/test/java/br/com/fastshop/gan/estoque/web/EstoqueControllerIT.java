@@ -167,6 +167,65 @@ class EstoqueControllerIT {
         assertThat(salvo.getCustoMedio()).isEqualByComparingTo("50.0000");
     }
 
+    /**
+     * Auditoria dedicada apontou este caso como possível repetição do padrão de
+     * {@code ReservaController.liberar} (entidade lazy dereferenciada fora de transação, na
+     * mensagem de erro de saldo negativo: {@code estoque.getProduto().getId().getSku()}/
+     * {@code estoque.getEmpresa().getId().getFilial()}). Testado aqui de propósito com um
+     * {@code Estoque} que já existe (carregado via {@code EstoqueRepository.buscar}, cujas
+     * associações {@code produto}/{@code empresa} ficam como proxy lazy não inicializado) e
+     * quebrando a transação de teste antes da segunda chamada — o caminho de "criar estoque novo"
+     * (`buscarOuCriar`'s {@code orElseGet}) não conta, porque ali `produto`/`empresa` são
+     * referências reais, não proxies. Resultado: {@code getId()} num proxy do Hibernate não
+     * dispara inicialização (o identificador já é conhecido na criação do proxy) — passa mesmo
+     * com a transação genuinamente quebrada, confirmando que este caso specific, apesar do aviso,
+     * não é um bug real (mesmo raciocínio da baixa confiança dada pela auditoria a
+     * {@code RegistroStatusAfController.registrar}).
+     */
+    @Test
+    void registrarMovimentoDeSaidaQueEstouraSaldoContraEstoqueJaExistenteRetorna422() throws Exception {
+        criarEmpresa(6, "14");
+        criarProduto("95", "000000000205");
+        String tokenSetup = token("EST10", "LOGISTICA");
+
+        mockMvc.perform(post("/api/estoque/movimentos")
+                        .header("Authorization", "Bearer " + tokenSetup)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"empresaCodigo":6,"empresaFilial":"14","produtoFabricante":"95",
+                                 "produtoCodigo":"000000000205","tipo":"ENTRADA","quantidade":5.000,
+                                 "custoUnitario":10.00}
+                                """))
+                .andExpect(status().isOk());
+
+        TestTransaction.flagForCommit();
+        TestTransaction.end();
+        try {
+            mockMvc.perform(post("/api/estoque/movimentos")
+                            .header("Authorization", "Bearer " + tokenSetup)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"empresaCodigo":6,"empresaFilial":"14","produtoFabricante":"95",
+                                     "produtoCodigo":"000000000205","tipo":"SAIDA","quantidade":999.000}
+                                    """))
+                    .andExpect(status().isUnprocessableEntity());
+        } finally {
+            if (!TestTransaction.isActive()) {
+                TestTransaction.start();
+            }
+            movimentoEstoqueRepository.deleteAll(
+                    movimentoEstoqueRepository.findAll().stream()
+                            .filter(m -> "000000000205".equals(m.getEstoque().getProduto().getId().getCodigo()))
+                            .toList());
+            estoqueRepository.buscar(6, "14", "95", "000000000205").ifPresent(estoqueRepository::delete);
+            produtoRepository.deleteById(new ProdutoId("95", "000000000205"));
+            empresaRepository.deleteById(new EmpresaId(6, "14"));
+            usuarioRepository.deleteById("EST10");
+            TestTransaction.flagForCommit();
+            TestTransaction.end();
+        }
+    }
+
     @Test
     void registrarMovimentoDeSaidaQueEstouraSaldoRetorna422() throws Exception {
         criarEmpresa(2, "14");

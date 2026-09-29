@@ -6,6 +6,7 @@ import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -75,7 +76,17 @@ public class NormaInterna {
     @Column(name = "data_divulgacao")
     private LocalDate dataDivulgacao;
 
-    @ElementCollection
+    /**
+     * {@code fetch = EAGER} deliberado (diverge do padrão LAZY de {@code @ElementCollection}):
+     * todo endpoint de {@code NormaInternaController} devolve {@code aprovadores} via
+     * {@code NormaResponse}, e a entidade normalmente chega desanexada no ponto em que a resposta
+     * é montada (busca/`save` correm em transações próprias, curtas, que já fecharam —
+     * `open-in-view=false`). Com LAZY, isso lançava {@code LazyInitializationException} em
+     * praticamente toda chamada real do controller — bug real encontrado por auditoria dedicada.
+     * A coleção é pequena por natureza (no máximo {@link #MAXIMO_APROVADORES}), então EAGER aqui
+     * não é o mesmo risco de N+1 que seria numa coleção grande.
+     */
+    @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "norma_interna_aprovador", joinColumns = @JoinColumn(name = "norma_id"))
     @OrderColumn(name = "posicao")
     private List<SlotAprovador> aprovadores = new ArrayList<>();
