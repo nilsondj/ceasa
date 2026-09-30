@@ -46,11 +46,14 @@
             <artifactId>spring-boot-starter-validation</artifactId>
         </dependency>
 
-        <!-- Banco de dados: Oracle em produção (mesmo banco do GAN legado durante a
-             migração incremental), H2 em memória para desenvolvimento/teste local. -->
+        <!-- Banco de dados: PostgreSQL em produção, H2 em memória para desenvolvimento/teste
+             local. O GAN legado usa Oracle via SQLRDD, mas esta reescrita não depende de
+             nenhuma feature específica de dialeto (sem SEQUENCE nativa, sem ROWNUM, sem
+             columnDefinition/nativeQuery amarrados a um banco) — ver perfil "postgres" em
+             application.yml. -->
         <dependency>
-            <groupId>com.oracle.database.jdbc</groupId>
-            <artifactId>ojdbc11</artifactId>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
             <scope>runtime</scope>
         </dependency>
         <dependency>
@@ -62,6 +65,14 @@
         <dependency>
             <groupId>org.flywaydb</groupId>
             <artifactId>flyway-core</artifactId>
+        </dependency>
+        <!-- Flyway 10+ (usado pelo Spring Boot 3.3.4) separou o suporte a cada banco num módulo
+             próprio — sem este, o perfil "postgres" falha na subida com
+             "FlywayException: Unsupported Database: PostgreSQL". Confirmado empiricamente contra
+             um PostgreSQL 17 real. -->
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-database-postgresql</artifactId>
         </dependency>
 
         <dependency>

@@ -1,8 +1,8 @@
 -- Schema inicial do módulo Cadastros (perfil de desenvolvimento/teste, H2).
 -- Gerado a partir de docs-claude/data-model/06-cadastros-cliente-fornecedor-geografia.md.
--- Para Oracle de produção, ver src/main/resources/db/migration-oracle (a criar quando o
--- ambiente Oracle real estiver disponível para validar tipos/precisões marcados como
--- [INFERÊNCIA] na Fase 1).
+-- Mesma migration usada em produção (perfil "postgres") — sintaxe ANSI-padrão, sem nenhuma
+-- dependência de dialeto específico. Tipos/precisões marcados como [INFERÊNCIA] na Fase 1
+-- ainda precisam de confirmação com o time de negócio antes de migrar dados reais.
 
 CREATE TABLE municipio_ibge (
     codigo  INTEGER PRIMARY KEY,
